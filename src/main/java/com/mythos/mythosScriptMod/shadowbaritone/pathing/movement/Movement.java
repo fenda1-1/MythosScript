@@ -36,9 +36,48 @@ import net.minecraft.util.math.BlockPos;
 import java.util.*;
 
 public abstract class Movement implements IMovement, MovementHelper {
+    /**
+     * EntityPlayer 的 flyToggleTimer（SRG 名 field_71101_bC），用于地面寻路时把起跳计时清零，
+     * 防止连续跳跃在 onLivingUpdate 里把创造飞行打开。
+     * <p>
+     * 这里刻意不走 Forge 的 ReflectionHelper.findField：它的 (Class, String, String) 双名重载
+     * 直到 Forge 14.23.5.2855 才加入，jar 一旦被旧版客户端（2768/2838）加载就会在类初始化时
+     * NoSuchMethodError，再退化成 NoClassDefFoundError 打断整条 tick 链。
+     * 只依赖 JDK 的 Class#getDeclaredField，任何 1.12.2 Forge 版本都能用。
+     * 解析结果（包括失败）只记一次，失败时返回 null 由调用方跳过，绝不抛异常。
+     */
     private static final class FlightToggleTimer {
-        static final java.lang.reflect.Field FIELD = net.minecraftforge.fml.relauncher.ReflectionHelper.findField(
-                net.minecraft.entity.player.EntityPlayer.class, "flyToggleTimer", "field_71101_bC");
+        private static final String[] NAMES = { "flyToggleTimer", "field_71101_bC" };
+        private static java.lang.reflect.Field field;
+        private static boolean resolved;
+
+        static java.lang.reflect.Field get(Object rawPlayer) {
+            if (resolved) {
+                return field;
+            }
+            if (rawPlayer == null) {
+                return null;
+            }
+            synchronized (FlightToggleTimer.class) {
+                if (resolved) {
+                    return field;
+                }
+                resolved = true;
+                for (Class<?> type = rawPlayer.getClass(); type != null && type != Object.class; type = type.getSuperclass()) {
+                    for (String name : NAMES) {
+                        try {
+                            java.lang.reflect.Field found = type.getDeclaredField(name);
+                            found.setAccessible(true);
+                            field = found;
+                            return field;
+                        } catch (NoSuchFieldException | RuntimeException ignored) {
+                            // 本类未声明该字段，继续沿继承链 / 下一个候选名查找
+                        }
+                    }
+                }
+                return null;
+            }
+        }
     }
 
     public static final EnumFacing[] HORIZONTALS_BUT_ALSO_DOWN_____SO_EVERY_DIRECTION_EXCEPT_UP = { EnumFacing.NORTH,
@@ -160,10 +199,14 @@ public abstract class Movement implements IMovement, MovementHelper {
             // Injected clients do not run the allowFlying Mixin redirect.
             // Ground navigation's repeated jumps must not toggle creative flight
             // later in onLivingUpdate and change this tick's vertical physics.
-            try {
-                FlightToggleTimer.FIELD.setInt(ctx.player(), 0);
-            } catch (IllegalAccessException exception) {
-                throw new IllegalStateException("Cannot reset flight toggle during ground navigation", exception);
+            Object player = ctx.player();
+            java.lang.reflect.Field flightToggleTimer = FlightToggleTimer.get(player);
+            if (flightToggleTimer != null) {
+                try {
+                    flightToggleTimer.setInt(player, 0);
+                } catch (IllegalAccessException | RuntimeException ignored) {
+                    // 字段不可写（极端混淆环境）时放弃重置，绝不让反射失败打断 tick
+                }
             }
         }
         currentState = updateState(currentState);
