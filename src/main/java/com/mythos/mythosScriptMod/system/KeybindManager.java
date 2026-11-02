@@ -9,6 +9,7 @@ import com.google.gson.reflect.TypeToken;
 import com.mythos.mythosScriptMod.mythosScriptMod;
 import com.mythos.mythosScriptMod.config.ModConfig;
 import com.mythos.mythosScriptMod.gui.GuiModernMainScreen;
+import com.mythos.mythosScriptMod.gui.modern.path.ModernPathWorkbenchTab;
 import com.mythos.mythosScriptMod.gui.DetachedSwingWindowManager;
 import com.mythos.mythosScriptMod.gui.MainUiLayoutManager;
 import com.mythos.mythosScriptMod.gui.GuiInventory;
@@ -510,11 +511,65 @@ public class KeybindManager {
                             TextFormatting.YELLOW + I18n.format("msg.keybind.packet_sequence_not_bound")));
                 }
                 break;
+            case ADD_PATH_STEP:
+            case ADD_PATH_POINT:
+                addPathStepByKeybind(mc, action);
+                break;
             default:
                 // Feature toggles are handled above by toggleManagedFeature; all other unhandled
                 // enum values intentionally no-op here to keep the switch exhaustive for IDEs.
                 break;
         }
+    }
+
+    /**
+     * 快捷键一键记点：把玩家当前位置当成一个 !goto 走点，追加到绑定的序列末尾。
+     * 编辑器正开着这条序列时先走编辑器（能用撤销、界面立刻刷新），再各自落盘；
+     * 没开编辑器就直接写 custom_paths.json，下路跑序列时立刻就能用。
+     */
+    private static void addPathStepByKeybind(Minecraft mc, BindableAction action) {
+        if (mc.player == null) {
+            return;
+        }
+        Keybind keybind = keybinds.get(action);
+        String sequenceName = keybind == null || keybind.getParameter() == null ? "" : keybind.getParameter().trim();
+        if (sequenceName.isEmpty()) {
+            mc.player.sendMessage(new TextComponentString(
+                    TextFormatting.YELLOW + I18n.format("msg.keybind.path_step_not_bound")));
+            return;
+        }
+        if (!PathSequenceManager.hasSequence(sequenceName)) {
+            mc.player.sendMessage(new TextComponentString(
+                    TextFormatting.RED + I18n.format("msg.keybind.path_sequence_not_found", sequenceName)));
+            return;
+        }
+        double[] point = new double[] { roundCoordinate(mc.player.posX), roundCoordinate(mc.player.posY),
+                roundCoordinate(mc.player.posZ) };
+
+        boolean handledByEditor = false;
+        GuiModernMainScreen screen = GuiModernMainScreen.peekPersistentScreen();
+        if (screen != null) {
+            ModernPathWorkbenchTab tab = screen.pathWorkbenchTab();
+            if (tab != null) {
+                handledByEditor = tab.addStepFromKeybind(sequenceName);
+            }
+        }
+        boolean saved = PathSequenceManager.appendStepToCustomSequence(sequenceName, point);
+        if (!saved && !handledByEditor) {
+            mc.player.sendMessage(new TextComponentString(
+                    TextFormatting.RED + I18n.format("msg.keybind.path_step_not_editable", sequenceName)));
+            return;
+        }
+        String x = String.format(java.util.Locale.ROOT, "%.1f", point[0]);
+        String z = String.format(java.util.Locale.ROOT, "%.1f", point[2]);
+        mc.player.sendMessage(new TextComponentString(TextFormatting.GREEN + I18n.format(
+                action == BindableAction.ADD_PATH_POINT ? "msg.keybind.path_point_added"
+                        : "msg.keybind.path_step_added",
+                sequenceName, x, z)));
+    }
+
+    private static double roundCoordinate(double value) {
+        return Math.round(value * 1000.0D) / 1000.0D;
     }
 
     public static void executePathSequenceByName(String sequenceName) {

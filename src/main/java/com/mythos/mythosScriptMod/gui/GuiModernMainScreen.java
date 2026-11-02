@@ -677,6 +677,11 @@ public class GuiModernMainScreen extends GuiScreen
     }
 
 
+    /** 已存在的主界面实例，没有就返回 null——快捷键这类调用不该顺手把整块 GUI 建起来。 */
+    public static GuiModernMainScreen peekPersistentScreen() {
+        return persistentScreen;
+    }
+
     public static GuiModernMainScreen getPersistentScreen() {
         if (persistentScreen == null) {
             persistentScreen = new GuiModernMainScreen();

@@ -2432,6 +2432,25 @@ public class PathSequenceManager {
         return transientSequences.containsKey(name) || sequences.containsKey(name) || customSequences.containsKey(name);
     }
 
+    /**
+     * 快捷键一键记点：在目标序列末尾追加一个走点。
+     * 为什么不用 saveAllSequences——那个入口会把传进去的列表整体标成自定义序列并重建注册表，
+     * 这里只想把 customSequences 原样写回 custom_paths.json。
+     */
+    public static boolean appendStepToCustomSequence(String sequenceName, double[] point) {
+        String name = sequenceName == null ? "" : sequenceName.trim();
+        if (name.isEmpty() || point == null || point.length < 3) {
+            return false;
+        }
+        PathSequence sequence = customSequences.get(name);
+        if (sequence == null) {
+            return false;
+        }
+        sequence.getSteps().add(new PathStep(new double[] { point[0], point[1], point[2] }));
+        saveSequencesToFile(getCustomPathsFile(), new ArrayList<>(customSequences.values()));
+        return true;
+    }
+
     private static Path getCustomPathsFile() {
         return ProfileManager.getCurrentProfileDir().resolve("custom_paths.json");
     }

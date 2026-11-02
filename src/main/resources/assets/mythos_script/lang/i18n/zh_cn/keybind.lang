@@ -14,6 +14,7 @@ gui.keybind.group.render=渲染
 gui.keybind.group.world=世界
 gui.keybind.group.misc=杂项
 gui.keybind.group.packet=数据包
+gui.keybind.group.path=路径
 gui.keybind.group.scripts=脚本
 gui.keybind.summary=显示 %s / %s 项
 gui.keybind.tip.table=双击列表行录制组合键，右键可为“执行指定数据包序列”挑选目标序列。
@@ -48,4 +49,8 @@ msg.keybind.open_inventory_viewer=[快捷键] 已打开物品查看器。
 msg.keybind.packet_sequence_not_found=[快捷键] 错误: 找不到已绑定的数据包序列 '%s'。
 msg.keybind.packet_sequence_not_bound=[快捷键] 未绑定任何数据包序列。请在快捷键设置中右键点击“更改”按钮进行选择。
 msg.keybind.path_sequence_not_found=[快捷键] 错误: 找不到路径序列 '%s'。
+msg.keybind.path_step_not_bound=[快捷键] 没绑定路径序列。请在快捷键设置里右键点一下“更改”按钮选一条。
+msg.keybind.path_step_not_editable=[快捷键] 序列 '%s' 是内置自带的，改不了。绑自己的序列吧。
+msg.keybind.path_step_added=[快捷键] 已把当前位置记进 '%s'（x=%s z=%s）。
+msg.keybind.path_point_added=[快捷键] 已把当前位置记成走路点，加进 '%s'（x=%s z=%s）。
 msg.keybind.common_toggle_status=[快捷键] %s: %s

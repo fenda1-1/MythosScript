@@ -171,7 +171,9 @@ public enum BindableAction {
     TOGGLE_MISC_AUTO_RESPAWN("keybind.action.toggle_misc_auto_respawn.name",
             "keybind.action.toggle_misc_auto_respawn.desc", FeatureGroup.MISC, "auto_respawn"),
     EXECUTE_SPECIFIC_PACKET_SEQUENCE("keybind.action.execute_specific_packet_sequence.name",
-            "keybind.action.execute_specific_packet_sequence.desc");
+            "keybind.action.execute_specific_packet_sequence.desc"),
+    ADD_PATH_STEP("keybind.action.add_path_step.name", "keybind.action.add_path_step.desc"),
+    ADD_PATH_POINT("keybind.action.add_path_point.name", "keybind.action.add_path_point.desc");
 
     public enum FeatureGroup {
         MOVEMENT("gui.keybind.group.movement"),

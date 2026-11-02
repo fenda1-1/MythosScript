@@ -17,6 +17,7 @@ import com.mythos.mythosScriptMod.gui.modern.ModernSettingsTab;
 import com.mythos.mythosScriptMod.gui.modern.ModernUiRenderer;
 import com.mythos.mythosScriptMod.gui.modern.form.ModernFormI18n;
 import com.mythos.mythosScriptMod.gui.packet.PacketSequenceManager;
+import com.mythos.mythosScriptMod.path.PathSequenceManager;
 import com.mythos.mythosScriptMod.system.BindableAction;
 import com.mythos.mythosScriptMod.system.KeybindManager;
 import com.mythos.mythosScriptMod.system.KeybindManager.Keybind;
@@ -59,12 +60,26 @@ public final class KeybindWorkbenchTab implements ModernSettingsTab {
             return this.actionRow && this.action == BindableAction.EXECUTE_SPECIFIC_PACKET_SEQUENCE;
         }
 
+        /** 需要额外挑一个路径序列的动作（一键记点那两项）。 */
+        boolean isPathAction() {
+            return this.actionRow && (this.action == BindableAction.ADD_PATH_STEP
+                    || this.action == BindableAction.ADD_PATH_POINT);
+        }
+
+        /** 点一下要弹选择器的动作。 */
+        boolean needsTarget() {
+            return isPacketAction() || isPathAction();
+        }
+
         String groupLabel() {
             if (!this.actionRow) {
                 return I18n.format("gui.keybind.group.scripts");
             }
             if (isPacketAction()) {
                 return I18n.format("gui.keybind.group.packet");
+            }
+            if (isPathAction()) {
+                return I18n.format("gui.keybind.group.path");
             }
             if (this.action.getFeatureGroup() != null) {
                 return I18n.format(this.action.getFeatureGroup().getTranslationKey());
@@ -370,7 +385,7 @@ public final class KeybindWorkbenchTab implements ModernSettingsTab {
         Gui.drawRect(this.tableBounds.x + 1, rowY, rowRight, rowBottom, fill);
         if (hovered) {
             Gui.drawRect(this.tableBounds.x + 1, rowY, rowRight, rowY + 1, ModernUiRenderer.ACCENT);
-            this.hoveredTooltip = row.isPacketAction()
+            this.hoveredTooltip = row.needsTarget()
                     ? getBindingText(row, keybind, true) + ModernFormI18n.tr("gui.modern.keybind_wb.u007")
                     : row.description() + ModernFormI18n.tr("gui.modern.keybind_wb.u008");
         } else {
@@ -382,7 +397,7 @@ public final class KeybindWorkbenchTab implements ModernSettingsTab {
         drawCellText(fontRenderer, row.name(), commandX + 10, rowY + 5, commandWidth - 20,
                 ModernUiRenderer.readableText(ModernUiRenderer.TEXT, fill));
         String commandMeta = row.groupLabel();
-        if (row.isPacketAction()) {
+        if (row.needsTarget()) {
             String parameter = keybind != null && keybind.getParameter() != null
                     && !keybind.getParameter().trim().isEmpty() ? keybind.getParameter()
                             : I18n.format("gui.keybind.unselected");
@@ -445,7 +460,7 @@ public final class KeybindWorkbenchTab implements ModernSettingsTab {
                 keyX += keyWidth + 4;
             }
         }
-        String meta = row.isPacketAction() ? getPacketTarget(keybind) : I18n.format("gui.keybind.binding_hint");
+        String meta = row.needsTarget() ? getPacketTarget(keybind) : I18n.format("gui.keybind.binding_hint");
         drawCellText(fontRenderer, meta, x + 10, rowY + 20, width - 20,
                 metaColor);
         if (conflict) {
@@ -750,7 +765,7 @@ public final class KeybindWorkbenchTab implements ModernSettingsTab {
                 this.selectedRowKey = rowKey(row);
                 if (mouseButton == 1) {
                     resetClickSequence();
-                    if (row.isPacketAction()) {
+                    if (row.needsTarget()) {
                         openPacketSelector(row);
                     }
                 } else if (mouseButton == 0) {
@@ -1115,7 +1130,7 @@ public final class KeybindWorkbenchTab implements ModernSettingsTab {
         text.append(row.name()).append(' ').append(row.groupLabel()).append(' ').append(row.description()).append(' ')
                 .append(row.sourceLabel()).append(' ')
                 .append(getBindingText(row, keybind, false));
-        if (row.isPacketAction() && keybind != null && keybind.getParameter() != null) {
+        if (row.needsTarget() && keybind != null && keybind.getParameter() != null) {
             text.append(' ').append(keybind.getParameter());
         }
         return text.toString();
@@ -1197,7 +1212,7 @@ public final class KeybindWorkbenchTab implements ModernSettingsTab {
 
     private void setDraftKeybind(RowEntry row, Keybind keybind) {
         if (row.actionRow) {
-            boolean hasPacketTarget = row.isPacketAction() && keybind != null && keybind.getParameter() != null
+            boolean hasPacketTarget = row.needsTarget() && keybind != null && keybind.getParameter() != null
                     && !keybind.getParameter().trim().isEmpty();
             if (hasBinding(keybind) || hasPacketTarget || row.action == BindableAction.OPEN_COMMAND_PALETTE) {
                 this.actionDraft.put(row.action, copyKeybind(keybind));
@@ -1275,7 +1290,14 @@ public final class KeybindWorkbenchTab implements ModernSettingsTab {
             return;
         }
         this.packetSequences.clear();
-        this.packetSequences.addAll(PacketSequenceManager.getAllSequenceNames());
+        // 路径类动作挑的是「一键记点写进哪个序列」，数据包动作挑的才是数据包序列。
+        if (row.isPathAction()) {
+            for (PathSequenceManager.PathSequence sequence : PathSequenceManager.getAllVisibleSequences()) {
+                this.packetSequences.add(sequence.getName());
+            }
+        } else {
+            this.packetSequences.addAll(PacketSequenceManager.getAllSequenceNames());
+        }
         this.packetSequences.sort(Comparator.naturalOrder());
         this.packetScrollOffset = 0;
         this.packetRow = row;
@@ -1333,7 +1355,7 @@ public final class KeybindWorkbenchTab implements ModernSettingsTab {
 
     private String getBindingText(RowEntry row, Keybind keybind, boolean fullText) {
         String keyName = formatKeybind(keybind);
-        if (!row.isPacketAction()) {
+        if (!row.needsTarget()) {
             return keyName;
         }
         String parameter = keybind != null && keybind.getParameter() != null

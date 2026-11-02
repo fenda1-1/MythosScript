@@ -14,6 +14,7 @@ gui.keybind.group.render=rendering
 gui.keybind.group.world=world
 gui.keybind.group.misc=Miscellaneous
 gui.keybind.group.packet=packet
+gui.keybind.group.path=Path
 gui.keybind.group.scripts=script
 gui.keybind.summary=Showing %s / %s items
 gui.keybind.tip.table=Double-click a row to record a key combination; right-click packet actions to choose a target sequence.
@@ -48,4 +49,8 @@ msg.keybind.open_inventory_viewer=[Shortcut Key] The item viewer has been opened
 msg.keybind.packet_sequence_not_found=[Shortcut Key] Error: Bound packet sequence '%s' not found.
 msg.keybind.packet_sequence_not_bound=[Shortcut key] No packet sequence is bound. Please right-click the "Change" button in the shortcut key settings to select it.
 msg.keybind.path_sequence_not_found=[Shortcut Key] Error: Path sequence '%s' not found.
+msg.keybind.path_step_not_bound=[Keybind] No path sequence bound. Right-click the "Change" button in the keybind settings to pick one.
+msg.keybind.path_step_not_editable=[Keybind] Sequence '%s' is built in and cannot be edited. Bind one of your own sequences.
+msg.keybind.path_step_added=[Keybind] Recorded the current position into '%s' (x=%s z=%s).
+msg.keybind.path_point_added=[Keybind] Recorded the current position as a walk point in '%s' (x=%s z=%s).
 msg.keybind.common_toggle_status=[Shortcut keys] %s: %s

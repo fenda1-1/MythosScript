@@ -6612,6 +6612,42 @@ public final class ModernPathWorkbenchTab implements ModernSettingsTab {
         status("gui.modern.path.wb.u103");
     }
 
+
+    /**
+     * 快捷键一键记点：编辑器正开着这条序列时，走和工具栏「新增」完全一样的路径
+     * （记历史、改选中态、标脏），按完快捷键屏幕上马上能看见这条新步骤。
+     * 没开编辑器时返回 false，交给调用方直接写盘。
+     */
+    public boolean addStepFromKeybind(String sequenceName) {
+        if (!initialized || selectedSequence == null) {
+            return false;
+        }
+        if (sequenceName == null || !sequenceName.equals(selectedSequence.getName())) {
+            return false;
+        }
+        if (!isEditableSequence()) {
+            return false;
+        }
+        double[] point = captureCurrentCoordinates();
+        if (Double.isNaN(point[0])) {
+            status("gui.modern.path.wb.u107");
+            return true;
+        }
+        pushHistory("add-step-keybind");
+        selectedSequence.getSteps().add(new PathStep(point));
+        selectedStepIndex = selectedSequence.getSteps().size() - 1;
+        selectedActionIndex = -1;
+        selectedStepIndices.clear();
+        selectedStepIndices.add(Integer.valueOf(selectedStepIndex));
+        selectionAnchorStepIndex = selectedStepIndex;
+        selectedActionIndices.clear();
+        listFocus = ListFocus.STEP;
+        refreshSelection();
+        dirty = true;
+        status("gui.modern.path.wb.u103");
+        return true;
+    }
+
     private void insertRecordingStep() {
         if (auxiliaryView != AuxiliaryView.RECORDING || recordingDraft == null) {
             return;

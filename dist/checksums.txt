@@ -1,1 +1,1 @@
-d70766efe5de1ed2122920fd4d79ed87cbb87b16  MythosScript-v1.0.74-mc1.12.2.jar
+565de80b90ffcf8a7f59e1f23668dcfaf6988686  MythosScript-v1.0.74-mc1.12.2.jar
