@@ -629,7 +629,7 @@ public final class ModernKillAuraSettingsTab implements ModernSettingsTab {
 
     private void addCadenceFields(Section card, String mode) {
         card.fields.add(decimal(profileKey(mode, KEY_RANGE), "gui.modern.killaura.u162", "gui.modern.killaura.u163",
-                1, 100).enabledWhen(condition("notAimOnly")));
+                0, 100).enabledWhen(condition("notAimOnly")));
         card.fields.add(integer(profileKey(mode, KEY_INTERVAL), "gui.modern.killaura.u170", "gui.modern.killaura.u171",
                 0, 20).enabledWhen(condition("notAimOnly")));
         card.fields.add(decimal(profileKey(mode, KEY_STRENGTH), "gui.modern.killaura.u164", "gui.modern.killaura.u165",
@@ -4257,11 +4257,12 @@ public final class ModernKillAuraSettingsTab implements ModernSettingsTab {
                     KillAuraHandler.MAX_TELEPORT_STEP_DISTANCE_PER_ACTION);
             else if ("nearbyEntityScanRange".equals(key)) KillAuraHandler.cfg().nearbyEntityScanRange = floatStatic(text, KillAuraHandler.cfg().nearbyEntityScanRange, 1, 64);
             else if ("huntRadius".equals(key)) KillAuraHandler.cfg().huntRadius = floatStatic(text, KillAuraHandler.cfg().huntRadius, KillAuraHandler.cfg().attackRange, 100);
-            else if ("huntFixedDistance".equals(key)) KillAuraHandler.cfg().huntFixedDistance = floatStatic(text, KillAuraHandler.cfg().huntFixedDistance, 0.5F, 100);
+            else if ("huntFixedDistance".equals(key)) KillAuraHandler.cfg().huntFixedDistance = floatStatic(text, KillAuraHandler.cfg().huntFixedDistance, 0F, 100);
             else if ("huntUpRange".equals(key)) KillAuraHandler.cfg().huntUpRange = floatStatic(text, KillAuraHandler.cfg().huntUpRange, 0, 100);
             else if ("huntDownRange".equals(key)) KillAuraHandler.cfg().huntDownRange = floatStatic(text, KillAuraHandler.cfg().huntDownRange, 0, 100);
             else if ("attackRange".equals(key)) {
-                KillAuraHandler.cfg().attackRange = floatStatic(text, KillAuraHandler.cfg().attackRange, 1, 100);
+                KillAuraHandler.cfg().attackRange = floatStatic(text, KillAuraHandler.cfg().attackRange,
+                        KillAuraHandler.MIN_ATTACK_RANGE, 100);
                 KillAuraHandler.cfg().huntRadius = Math.max(KillAuraHandler.cfg().huntRadius, KillAuraHandler.cfg().attackRange);
             } else if ("minAttackStrength".equals(key)) KillAuraHandler.cfg().minAttackStrength = floatStatic(text, KillAuraHandler.cfg().minAttackStrength, 0, 1);
             else if ("minTurnSpeed".equals(key)) {

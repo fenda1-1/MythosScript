@@ -238,7 +238,9 @@ public class GlobalKeybindListener {
             return;
         }
         for (KeybindManager.KeyCombination combination : keybind.getCombinations()) {
-            if (combination.getKeyCode() > Keyboard.KEY_NONE) {
+            // 配置中的非法键码不能交给 LWJGL 查询，否则会导致缓冲区越界崩溃。
+            if (combination.getKeyCode() > Keyboard.KEY_NONE
+                    && combination.getKeyCode() < Keyboard.KEYBOARD_SIZE) {
                 watchedKeys.add(combination.getKeyCode());
             }
         }

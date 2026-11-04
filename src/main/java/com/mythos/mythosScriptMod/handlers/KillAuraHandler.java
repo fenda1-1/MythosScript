@@ -380,6 +380,8 @@ public class KillAuraHandler implements AbstractGameEventListener {
      * wait forever on a path that reports isPathing forever. ~3.5s is long
      * enough to ride out legitimate long movements / fall arcs.
      */
+    /** 攻击距离可填的最小值。低于这个值时追击落点会退化成贴着目标站，容易来回晃。 */
+    public static final float MIN_ATTACK_RANGE = 0.85F;
     private static final int HUNT_STUCK_RESET_TICKS = 70;
     /** Feet displacement below this counts as "standing still". */
     private static final double HUNT_STUCK_FEET_EPS_SQ = 0.0004D; // (0.02)^2
@@ -415,6 +417,10 @@ public class KillAuraHandler implements AbstractGameEventListener {
     private static final double HUNT_GOAL_REACHED_TOLERANCE_SQ = 0.36D;
     private static final double HUNT_MIN_MEANINGFUL_GOAL_DISTANCE_SQ = 0.64D;
     private static final double HUNT_MIN_APPROACH_PROGRESS = 0.08D;
+    /** 靠近模式距离目标的容差，进到这个范围就不再重新寻路。 */
+    private static final double HUNT_APPROACH_ARRIVE_SLACK = 0.15D;
+    // 贴身档（attackRange <= 0.85）前进到离目标这么近就松手，实际会靠在实体碰撞盒边上
+    private static final double HUNT_POINT_BLANK_STOP_DISTANCE = 0.15D;
     private static final double HUNT_NAVIGATION_RADIUS_SAMPLE_STEP = 0.75D;
     private static final double HUNT_NAVIGATION_ANGLE_SAMPLE_STEP_RADIANS = Math.toRadians(18.0D);
     private static final int HUNT_NAVIGATION_ANGLE_SAMPLE_PAIRS = 10;
@@ -2494,7 +2500,7 @@ public class KillAuraHandler implements AbstractGameEventListener {
                 return false;
             }
             if (isTeleportAttackMode()) {
-                double searchRangeSq = cfg().attackRange * cfg().attackRange;
+                double searchRangeSq = attackReach() * attackReach();
                 boolean useWhitelistPriority = cfg().enableNameWhitelist && cfg().nameWhitelist != null && !cfg().nameWhitelist.isEmpty();
                 if (buildTargetCandidate(player, target, searchRangeSq, useWhitelistPriority,
                         target.getEntityId() == rt().currentTargetEntityId, true, null) == null) {
@@ -2577,6 +2583,11 @@ public class KillAuraHandler implements AbstractGameEventListener {
 
     public static boolean isConfiguredSequenceAttackMode() {
         return ATTACK_MODE_SEQUENCE.equalsIgnoreCase(cfg().attackMode);
+    }
+
+    /** 杀戮光环自己的执行序列是否正在跑（与路径序列前台 runner 无关）。 */
+    public static boolean isAttackSequenceRunning() {
+        return INSTANCE.attackSequenceExecutor.isRunning();
     }
 
     public static int sampleCurrentConfigAttackCooldownTicks() {
@@ -4828,6 +4839,10 @@ public class KillAuraHandler implements AbstractGameEventListener {
         double distance = player.getDistance(target);
         boolean missingAttackLineOfSight = shouldRequireAttackLineOfSight() && !player.canEntityBeSeen(target);
         if (isHuntFixedDistanceMode()) {
+            // 固定距离填 0 = 贴到身上，按贴身档的距离收尾，不再用 ±0.30 围绕 0 来回跳
+            if (cfg().huntFixedDistance <= 0.0F) {
+                return missingAttackLineOfSight || distance > HUNT_POINT_BLANK_STOP_DISTANCE + 0.5D;
+            }
             boolean farBeyondRange = distance > Math.max(cfg().attackRange + 2.0D,
                     getEffectiveHuntFixedDistance() + HUNT_FIXED_DISTANCE_TOLERANCE);
             return missingAttackLineOfSight
@@ -4842,6 +4857,19 @@ public class KillAuraHandler implements AbstractGameEventListener {
         RuntimeState rt = rt();
         if (player == null || target == null) {
             stopHuntNavigation();
+            return;
+        }
+        // 水晶/实体追怪这条分支也要支持「固定距离填 0 = 贴上去」
+        if (isHuntFixedDistanceMode() && cfg().huntFixedDistance <= 0.0F
+                && target instanceof EntityLivingBase) {
+            int entityTick = ++rt().huntLogicalTick;
+            stopEmbeddedHuntNavigation();
+            this.huntOrbitController.drivePointBlank(player, (EntityLivingBase) target,
+                    HUNT_POINT_BLANK_STOP_DISTANCE);
+            rt().lastHuntGotoTick = entityTick;
+            rt().lastHuntTargetEntityId = target.getEntityId();
+            rt().lastHuntTargetX = target.posX;
+            rt().lastHuntTargetZ = target.posZ;
             return;
         }
         // Logical per-owner tick — session bots' ticksExisted never advance.
@@ -5080,7 +5108,8 @@ public class KillAuraHandler implements AbstractGameEventListener {
         if (shouldRequireAttackLineOfSight() && !player.canEntityBeSeen(target)) {
             return false;
         }
-        if (player.getDistanceSq(target) > cfg().attackRange * cfg().attackRange) {
+        float reach = attackReach();
+        if (player.getDistanceSq(target) > reach * reach) {
             return false;
         }
         if (requireCrosshairHit && getCrosshairHitDistanceSq(player, target) < 0.0D) {
@@ -6513,7 +6542,8 @@ public class KillAuraHandler implements AbstractGameEventListener {
         if (shouldRequireAttackLineOfSight() && !player.canEntityBeSeen(target)) {
             return false;
         }
-        if (player.getDistanceSq(target) > cfg().attackRange * cfg().attackRange) {
+        float reach = attackReach();
+        if (player.getDistanceSq(target) > reach * reach) {
             return false;
         }
         return true;
@@ -8758,7 +8788,7 @@ public class KillAuraHandler implements AbstractGameEventListener {
     }
 
     private float getTargetSearchRadius() {
-        return isHuntEnabled() ? Math.max(cfg().attackRange, cfg().huntRadius) : cfg().attackRange;
+        return isHuntEnabled() ? Math.max(attackReach(), cfg().huntRadius) : attackReach();
     }
 
     private boolean matchesEnabledTargetGroup(Entity target) {
@@ -9014,6 +9044,14 @@ public class KillAuraHandler implements AbstractGameEventListener {
             this.huntOrbitController.stop();
         }
 
+        // 贴身档：攻击距离 <= 0.85，或固定距离模式里把固定距离填成 0（=贴到身上）
+        boolean pointBlankHunt = cfg().attackRange <= HUNT_APPROACH_MIN_STAND_RADIUS
+                || (isHuntFixedDistanceMode() && cfg().huntFixedDistance <= 0.0F);
+        if (pointBlankHunt) {
+            drivePointBlankHunt(player, target, nowTick);
+            return;
+        }
+
         int targetId = target.getEntityId();
         double dx = target.posX - rt().lastHuntTargetX;
         double dz = target.posZ - rt().lastHuntTargetZ;
@@ -9122,7 +9160,11 @@ public class KillAuraHandler implements AbstractGameEventListener {
             // Until the solve lands, keep walking a cheap direct anchor so the
             // hunt never stalls waiting on the worker.
             if (!rt().huntNavigationActive) {
-                double[] anchor = computeFixedDistanceHuntDestination(player, target);
+                // 贴身档先走的备用落点不能再用「固定距离」那套（默认 4.2 格），
+                // 否则求解还没回来时人先跑到四格外站住，看起来就是"没贴上去"。
+                double[] anchor = cfg().attackRange <= HUNT_APPROACH_MIN_STAND_RADIUS
+                        ? new double[] { target.posX, target.posY, target.posZ }
+                        : computeFixedDistanceHuntDestination(player, target);
                 hunt$dbg("anchor=(%.1f,%.1f,%.1f) blocked=%s", anchor[0], target.posY, anchor[2],
                         isBlockedHuntNavigationDestination(target, anchor[0], target.posY, anchor[2]));
                 if (!isBlockedHuntNavigationDestination(target, anchor[0], target.posY, anchor[2])) {
@@ -9525,11 +9567,16 @@ public class KillAuraHandler implements AbstractGameEventListener {
             return false;
         }
         return isMatchingHuntPickupRuleStack(DroppedPickupTarget.getItemStack(target), rule, rarity,
-                playerDistance);
+                playerDistance, DroppedPickupTarget.getEntityName(target));
     }
 
     private boolean isMatchingHuntPickupRuleStack(ItemStack stack, HuntPickupRule rule, String rarity,
             double playerDistance) {
+        return isMatchingHuntPickupRuleStack(stack, rule, rarity, playerDistance, "");
+    }
+
+    private boolean isMatchingHuntPickupRuleStack(ItemStack stack, HuntPickupRule rule, String rarity,
+            double playerDistance, String entityName) {
         if (rule == null || !rule.enabled) {
             return false;
         }
@@ -9547,7 +9594,8 @@ public class KillAuraHandler implements AbstractGameEventListener {
                 continue;
             }
             try {
-                if (InventoryItemFilterExpressionEngine.matches(stack, -1, expression, rarity, playerDistance)) {
+                if (InventoryItemFilterExpressionEngine.matches(stack, -1, expression, rarity, playerDistance,
+                        entityName)) {
                     return true;
                 }
             } catch (RuntimeException ignored) {
@@ -9609,8 +9657,9 @@ public class KillAuraHandler implements AbstractGameEventListener {
             // pickup radius, release navigation and wait for the server-side
             // item entity to disappear. Restarting a forced GoalBlock route
             // here repeatedly cancelled the player before vanilla collection.
-            if (rt().huntPickupReachedEntityId != itemId) {
-                EmbeddedNavigationHandler.INSTANCE.stop();
+            if (rt().huntPickupReachedEntityId != itemId && rt().huntPickupNavigationActive
+                    && !PathSequenceEventListener.foregroundRunner().isTracking()) {
+                EmbeddedNavigationHandler.INSTANCE.cancelPathingOnly();
             }
             rt().huntPickupNavigationActive = false;
             rt().lastHuntPickupTargetEntityId = itemId;
@@ -9639,8 +9688,8 @@ public class KillAuraHandler implements AbstractGameEventListener {
             return;
         }
 
-        if (stalled) {
-            EmbeddedNavigationHandler.INSTANCE.stop();
+        if (stalled && !PathSequenceEventListener.foregroundRunner().isTracking()) {
+            EmbeddedNavigationHandler.INSTANCE.cancelPathingOnly();
         }
         boolean dispatched = dispatchHuntPickupGoto(item);
         if (dispatched) {
@@ -9983,9 +10032,22 @@ public class KillAuraHandler implements AbstractGameEventListener {
                     rt().huntNavigationActive, farBeyondRange);
             return result;
         }
+        // 已经进到攻击距离里就不要再追了。以前这里在 navActive+pathing 时用
+        // attackRange+1.0 当阈值，导致贴到 0.85 格后依然一直寻路，围着目标换边跑，
+        // 看起来就是「在实体两边晃」。
+        // 贴身档（攻击距离 <= 0.85）不能用「进到 attackRange+0.15 就算到达」来收尾：
+        // 站在相邻方块中心离目标中心就差不多 1 格，明明还没挨上却判定已到达，
+        // 于是导航被停掉，人永远停在旁边一格里。这一档必须踩到目标脚下那格才收工。
+        boolean pointBlankMode = cfg().attackRange <= HUNT_APPROACH_MIN_STAND_RADIUS;
+        double approachReach = cfg().attackRange + HUNT_APPROACH_ARRIVE_SLACK;
+        // 贴身档按真实距离收尾（不是「同一格」）：站在相邻方块中心时看起来已经同格
+        // 附近，但离心还有个 1 格，用户要的就是贴上去，所以这一档一直驱动到很小距离。
+        boolean inReach = pointBlankMode
+                ? distance <= HUNT_POINT_BLANK_STOP_DISTANCE + 0.35D
+                : distance <= approachReach;
         boolean result = missingAttackLineOfSight
-                || (!sameFeetNode && distance > cfg().attackRange)
-                || (rt().huntNavigationActive && "true".equals(dbg$isPathing(player)) && distance <= cfg().attackRange + 1.0D);
+                || (!inReach && (pointBlankMode || !sameFeetNode))
+                || (rt().huntNavigationActive && "true".equals(dbg$isPathing(player)) && !inReach);
         hunt$dbg("why=%s result=%s mode=%s player=%s target=%s dist=%.3f attackRange=%.3f sameFeet=%s missingLos=%s navActive=%s pathing=%s",
                 missingAttackLineOfSight ? "approach-missing-los" : sameFeetNode ? "approach-same-feet"
                         : distance > cfg().attackRange ? "approach-out-of-range" : "approach-in-range", result,
@@ -10071,6 +10133,33 @@ public class KillAuraHandler implements AbstractGameEventListener {
         return (player.capabilities != null && player.capabilities.isFlying) || player.isElytraFlying();
     }
 
+    /**
+     * 攻击距离 <= 0.85（贴身档）专用驱动。
+     *
+     * 不走 EmbeddedNavigationHandler 的 goto：那条路的落点必然是方块中心
+     * （EmbeddedNavigationHandler.java:241 new GoalBlock(floor...))，站在目标相邻
+     * 方块里离目标中心就已经接近 1 格，怎么走都「还差一点」，于是表现为在旁边
+     * 左右晃、或者停在一格外。这里直接转身按住前进键顶上去，中途不停。
+     */
+    private void drivePointBlankHunt(EntityPlayerSP player, EntityLivingBase target, int nowTick) {
+        if (player == null || target == null) {
+            stopHuntNavigation();
+            return;
+        }
+        // 先撤掉 Baritone 正在跑的路，否则它会和按键输入抢同一个移动向量。
+        stopEmbeddedHuntNavigation();
+
+        double distanceSq = player.getDistanceSq(target);
+        this.huntOrbitController.drivePointBlank(player, target, HUNT_POINT_BLANK_STOP_DISTANCE);
+        rt().lastHuntGotoTick = nowTick;
+        rt().lastHuntTargetEntityId = target.getEntityId();
+        rt().lastHuntTargetX = target.posX;
+        rt().lastHuntTargetZ = target.posZ;
+        if (distanceSq <= HUNT_POINT_BLANK_STOP_DISTANCE * HUNT_POINT_BLANK_STOP_DISTANCE) {
+            rt().huntNavigationActive = false;
+        }
+    }
+
     private void driveContinuousHuntOrbit(EntityPlayerSP player, EntityLivingBase target) {
         this.huntOrbitController.tick(player, target,
                 new HuntOrbitController.OrbitConfig(getEffectiveHuntFixedDistance(), HUNT_FIXED_DISTANCE_TOLERANCE,
@@ -10104,11 +10193,24 @@ public class KillAuraHandler implements AbstractGameEventListener {
         if (player == null || target == null) {
             return null;
         }
-        double maxStandRadius = Math.max(HUNT_APPROACH_MIN_STAND_RADIUS, cfg().attackRange - HUNT_APPROACH_TARGET_BUFFER);
-        double preferredRadius = Math.max(HUNT_APPROACH_MIN_STAND_RADIUS,
-                Math.min(maxStandRadius, cfg().attackRange - HUNT_APPROACH_TARGET_BUFFER * 2.0D));
+        // 攻击距离 <= 0.85 时不再把落点抬到 0.85 格：允许贴着目标站，否则永远绕着目标
+        // 半径 0.85 的圈走，表现为在目标两边左右晃。
+        double range = Math.max(0.0D, cfg().attackRange);
+        if (range <= HUNT_APPROACH_MIN_STAND_RADIUS) {
+            // 贴身档：直接走向目标脚下那一格，和「跟随实体」一模一样。绕圈找落点
+            // 在这一档里选不出比「目标本体」更近的点，只会让它在旁边换来换去。
+            double[] direct = findSafeHuntNavigationDestination(player, target, target.posX, target.posY,
+                    target.posZ, 1);
+            if (direct != null) {
+                return direct;
+            }
+        }
+        double minStandRadius = range <= HUNT_APPROACH_MIN_STAND_RADIUS ? 0.0D : HUNT_APPROACH_MIN_STAND_RADIUS;
+        double maxStandRadius = Math.max(minStandRadius + 0.05D, range - HUNT_APPROACH_TARGET_BUFFER);
+        double preferredRadius = Math.max(minStandRadius,
+                Math.min(maxStandRadius, range - HUNT_APPROACH_TARGET_BUFFER * 2.0D));
         return findHuntNavigationDestinationAroundTarget(player, target, preferredRadius,
-                HUNT_APPROACH_MIN_STAND_RADIUS, maxStandRadius);
+                minStandRadius, maxStandRadius);
     }
 
     private double[] findHuntScoreDebugDestination(EntityPlayerSP player, EntityLivingBase target,
@@ -10420,7 +10522,12 @@ public class KillAuraHandler implements AbstractGameEventListener {
         boolean orbitNavigation = isHuntFixedDistanceMode() && isHuntOrbitEnabled();
         boolean fixedDistanceNeedsAdjustment = !orbitNavigation && isHuntFixedDistanceMode()
                 && Math.abs(currentDistance - preferredRadius) > HUNT_FIXED_DISTANCE_TOLERANCE;
-        boolean approachNeedsProgress = !isHuntFixedDistanceMode() && currentDistance > cfg().attackRange;
+        // 寻路落点只能是方块中心，目标占着的那一格站不进去，所以玩家和目标的
+        // 中心距最少也是一格。这里必须和 shouldRunHuntMovement 用同一个到达阈值，
+        // 否则 attackRange 小于一格时永远「还需要靠近」，落点却全被判无意义，
+        // 最后一步就走不过去，看起来就是到不了实体身上。
+        boolean approachNeedsProgress = !isHuntFixedDistanceMode()
+                && currentDistance > cfg().attackRange + HUNT_APPROACH_ARRIVE_SLACK;
         boolean missingAttackLineOfSight = shouldRequireAttackLineOfSight() && !player.canEntityBeSeen(target);
         if (!orbitNavigation && !fixedDistanceNeedsAdjustment && !approachNeedsProgress && !missingAttackLineOfSight) {
             return true;
@@ -10962,6 +11069,11 @@ public class KillAuraHandler implements AbstractGameEventListener {
                 || !supportState.getMaterial().blocksMovement()) {
             return false;
         }
+        // 树叶/藤蔓这类方块碰撞箱顶面是满的，但站不住人。以前只查碰撞箱，
+        // 目标贴着树的时候会把树冠当成落脚点，人物被送上去打不到地上的实体。
+        if (isSoftHuntStandSupport(supportState)) {
+            return false;
+        }
         try {
             if (supportState.isSideSolid(world, supportPos, EnumFacing.UP)) {
                 return true;
@@ -10972,6 +11084,25 @@ public class KillAuraHandler implements AbstractGameEventListener {
         return collisionBox != null
                 && collisionBox != net.minecraft.block.Block.NULL_AABB
                 && collisionBox.maxY >= 1.0D - 1.0E-4D;
+    }
+
+    // 这些方块碰撞箱看着是满的，实际人站不上去（树叶、藤蔓、作物之类），
+    // 落点一旦选到它们上面就会把人往树上、墙上送。
+    private boolean isSoftHuntStandSupport(IBlockState supportState) {
+        if (supportState == null) {
+            return true;
+        }
+        net.minecraft.block.material.Material material = supportState.getMaterial();
+        if (material == net.minecraft.block.material.Material.LEAVES
+                || material == net.minecraft.block.material.Material.VINE
+                || material == net.minecraft.block.material.Material.PLANTS
+                || material == net.minecraft.block.material.Material.CARPET) {
+            return true;
+        }
+        Block block = supportState.getBlock();
+        return block instanceof net.minecraft.block.BlockLeaves
+                || block instanceof net.minecraft.block.BlockVine
+                || block instanceof net.minecraft.block.BlockBush;
     }
 
     private int getPreferredAttackHotbarSlot(EntityPlayerSP player) {
@@ -11729,7 +11860,8 @@ public class KillAuraHandler implements AbstractGameEventListener {
                 ? ""
                 : normalizedPreset.attackSequenceName.trim();
         normalizedPreset.fullBrightGamma = MathHelper.clamp(normalizedPreset.fullBrightGamma, 1.0F, 1000.0F);
-        normalizedPreset.attackRange = MathHelper.clamp(normalizedPreset.attackRange, 1.0F, 200.0F);
+        normalizedPreset.attackRange = MathHelper.clamp(normalizedPreset.attackRange,
+                MIN_ATTACK_RANGE, 200.0F);
         normalizeHuntScoreWeights(normalizedPreset);
         normalizedPreset.minAttackStrength = MathHelper.clamp(normalizedPreset.minAttackStrength, 0.0F, 1.0F);
         SmoothTurnStepRange presetTurnRange = parseSmoothMaxTurnStepSpec(normalizedPreset.smoothMaxTurnStepSpec,
@@ -11848,12 +11980,22 @@ public class KillAuraHandler implements AbstractGameEventListener {
         return Float.isNaN(value) || Float.isInfinite(value) ? fallback : MathHelper.clamp(value, 0.0F, 100.0F);
     }
 
+    /**
+     * 攻击距离填到「贴身档」（<= MIN_ATTACK_RANGE）时表示贴着打：
+     * 判定和搜索都按原版 3 格算。因为寻路落点只能是方块中心，站在目标旁边
+     * 那一格里中心距就已经接近 1 格了，如果判定仍按 0.85 算，人贴上了也打不出去。
+     */
+    public static float attackReach() {
+        float range = cfg().attackRange;
+        return range <= MIN_ATTACK_RANGE ? 3.0F : range;
+    }
+
     private static float clampFiniteFloat(float value, float fallback, float min, float max) {
         return Float.isNaN(value) || Float.isInfinite(value) ? fallback : MathHelper.clamp(value, min, max);
     }
 
     private static void normalizeConfig() {
-        cfg().attackRange = MathHelper.clamp(cfg().attackRange, 1.0F, 200.0F);
+        cfg().attackRange = MathHelper.clamp(cfg().attackRange, MIN_ATTACK_RANGE, 200.0F);
         cfg().huntScoreRadiusWeight = clampHuntScoreWeight(cfg().huntScoreRadiusWeight, DEFAULT_HUNT_SCORE_RADIUS_WEIGHT);
         cfg().huntScorePlayerDistanceWeight = clampHuntScoreWeight(cfg().huntScorePlayerDistanceWeight,
                 DEFAULT_HUNT_SCORE_PLAYER_DISTANCE_WEIGHT);
@@ -11897,7 +12039,7 @@ public class KillAuraHandler implements AbstractGameEventListener {
         cfg().aimPitchOffset = pitchOffsetRange.min;
         cfg().aimPitchOffsetSpec = pitchOffsetRange.toSpec();
         cfg().huntRadius = MathHelper.clamp(cfg().huntRadius, cfg().attackRange, 100.0F);
-        cfg().huntFixedDistance = MathHelper.clamp(cfg().huntFixedDistance, 0.5F, 100.0F);
+        cfg().huntFixedDistance = MathHelper.clamp(cfg().huntFixedDistance, 0.0F, 100.0F);
         cfg().huntUpRange = MathHelper.clamp(cfg().huntUpRange, 0.0F, 100.0F);
         cfg().huntDownRange = MathHelper.clamp(cfg().huntDownRange, 0.0F, 100.0F);
         cfg().huntOrbitSamplePoints = MathHelper.clamp(cfg().huntOrbitSamplePoints,
@@ -11948,7 +12090,9 @@ public class KillAuraHandler implements AbstractGameEventListener {
     }
 
     private double getEffectiveHuntFixedDistance() {
-        return Math.max(0.5D, cfg().huntFixedDistance);
+        // 固定距离允许填 0：0 表示贴到目标身上，和攻击距离 0.85 那档一样走贴身驱动，
+        // 不再把下限抬到 0.5（以前抬到 0.5，填 0 也永远站在半格外）。
+        return Math.max(0.0D, cfg().huntFixedDistance);
     }
 
     public static boolean isHuntOrbitEnabled() {
@@ -12289,6 +12433,9 @@ public class KillAuraHandler implements AbstractGameEventListener {
         private int targetEntityId = Integer.MIN_VALUE;
         private final ScopedRuntimeVariables runtimeVariables = new ScopedRuntimeVariables();
         private final Map<String, String> heldKeys = new LinkedHashMap<>();
+        private int conditionWaitTicks = 0;
+        private int conditionWaitStep = -1;
+        private int conditionWaitAction = -1;
 
         boolean isRunning() {
             return this.sequence != null;
@@ -12319,6 +12466,7 @@ public class KillAuraHandler implements AbstractGameEventListener {
             this.targetEntityId = Integer.MIN_VALUE;
             this.runtimeVariables.clear();
             this.heldKeys.clear();
+            resetConditionWait();
         }
 
         void tick(EntityPlayerSP player) {
@@ -12359,6 +12507,9 @@ public class KillAuraHandler implements AbstractGameEventListener {
                 }
 
                 String actionType = resolvedAction.type.trim().toLowerCase(Locale.ROOT);
+                if (!actionType.isEmpty() && handleControlAction(player, resolvedAction, actionType)) {
+                    return;
+                }
                 if (actionType.isEmpty() || shouldSkipAction(actionType)) {
                     this.actionIndex++;
                     continue;
@@ -12378,6 +12529,8 @@ public class KillAuraHandler implements AbstractGameEventListener {
                 }
 
                 try {
+                    mythosScriptMod.LOGGER.info("[sequence-stop-probe] attack sequence={} step={} action={} type={}",
+                            this.sequence.getName(), this.stepIndex, this.actionIndex, actionType);
                     action.accept(player);
                 } catch (Exception e) {
                     mythosScriptMod.LOGGER.error("[kill_aura_sequence] 执行动作失败: {}", resolvedAction.getDescription(), e);
@@ -12388,6 +12541,157 @@ public class KillAuraHandler implements AbstractGameEventListener {
                 this.tickDelay = POST_ACTION_DELAY_TICKS;
                 return;
             }
+        }
+
+        private boolean handleControlAction(EntityPlayerSP player, ActionData actionData, String actionType) {
+            if (actionType.startsWith("condition_") || actionType.startsWith("wait_until_")) {
+                return handleConditionalAction(player, actionData, actionType);
+            }
+            if ("label".equals(actionType)) {
+                this.actionIndex++;
+                resetConditionWait();
+                this.tickDelay = 1;
+                return true;
+            }
+            if ("goto_label".equals(actionType)) {
+                String targetLabel = actionData.params != null && actionData.params.has("targetLabel")
+                        ? actionData.params.get("targetLabel").getAsString().trim() : "";
+                int targetIndex = findStepLabelIndex(targetLabel);
+                this.actionIndex = targetIndex < 0 ? this.actionIndex + 1 : targetIndex;
+                resetConditionWait();
+                this.tickDelay = 1;
+                return true;
+            }
+            if ("goto_action".equals(actionType)) {
+                int targetIndex = actionData.params != null && actionData.params.has("targetActionIndex")
+                        ? Math.max(0, actionData.params.get("targetActionIndex").getAsInt())
+                        : this.actionIndex + 1;
+                this.actionIndex = targetIndex;
+                resetConditionWait();
+                this.tickDelay = 1;
+                return true;
+            }
+            return false;
+        }
+
+        private boolean handleConditionalAction(EntityPlayerSP player, ActionData actionData, String actionType) {
+            boolean matched = evaluateSequenceCondition(player, actionData, actionType);
+            if (actionType.startsWith("condition_")) {
+                int skipCount = actionData.params != null && actionData.params.has("skipCount")
+                        ? Math.max(0, actionData.params.get("skipCount").getAsInt()) : 1;
+                this.actionIndex += matched ? 1 : skipCount + 1;
+                resetConditionWait();
+                this.tickDelay = 2;
+                return true;
+            }
+            if (this.conditionWaitStep != this.stepIndex || this.conditionWaitAction != this.actionIndex) {
+                this.conditionWaitStep = this.stepIndex;
+                this.conditionWaitAction = this.actionIndex;
+                this.conditionWaitTicks = 0;
+            }
+            this.conditionWaitTicks++;
+            if (matched) {
+                this.actionIndex++;
+                resetConditionWait();
+                this.tickDelay = 2;
+                return true;
+            }
+            int timeoutTicks = actionData.params != null && actionData.params.has("timeoutTicks")
+                    ? Math.max(0, actionData.params.get("timeoutTicks").getAsInt()) : 200;
+            if (timeoutTicks > 0 && this.conditionWaitTicks >= timeoutTicks) {
+                int timeoutSkipCount = actionData.params != null && actionData.params.has("timeoutSkipCount")
+                        ? Math.max(0, actionData.params.get("timeoutSkipCount").getAsInt()) : 0;
+                this.actionIndex += timeoutSkipCount + 1;
+                resetConditionWait();
+                this.tickDelay = 2;
+                return true;
+            }
+            this.tickDelay = 1;
+            return true;
+        }
+
+        private boolean evaluateSequenceCondition(EntityPlayerSP player, ActionData actionData, String actionType) {
+            if ("condition_expression".equals(actionType) || "wait_until_expression".equals(actionType)) {
+                return evaluateSequenceExpressionCondition(player, actionData);
+            }
+            return PathSequenceEventListener.instance.evaluateConditionActionForAttackSequence(player, actionData);
+        }
+
+        private boolean evaluateSequenceExpressionCondition(EntityPlayerSP player, ActionData actionData) {
+            List<String> expressions = readSequenceExpressionList(actionData.params);
+            if (expressions.isEmpty()) {
+                return false;
+            }
+            for (String expression : expressions) {
+                try {
+                    if (!LegacyActionRuntime.evaluateExpression(expression, actionData.params,
+                            this.runtimeVariables, player, this.sequence, this.stepIndex, this.actionIndex)) {
+                        return false;
+                    }
+                } catch (Exception e) {
+                    mythosScriptMod.LOGGER.warn("[kill_aura_sequence] 表达式条件解析失败: {}", expression, e);
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private List<String> readSequenceExpressionList(JsonObject params) {
+            List<String> expressions = new ArrayList<>();
+            if (params == null) {
+                return expressions;
+            }
+            if (params.has("expressions") && params.get("expressions").isJsonArray()) {
+                for (com.google.gson.JsonElement element : params.getAsJsonArray("expressions")) {
+                    if (element != null && element.isJsonPrimitive()) {
+                        String expression = element.getAsString();
+                        if (expression != null && !expression.trim().isEmpty()) {
+                            expressions.add(expression.trim());
+                        }
+                    }
+                }
+                if (!expressions.isEmpty()) {
+                    return expressions;
+                }
+            }
+            if (params.has("expression") && params.get("expression").isJsonPrimitive()) {
+                String expression = params.get("expression").getAsString();
+                if (expression != null && !expression.trim().isEmpty()) {
+                    expressions.add(expression.trim());
+                }
+            }
+            return expressions;
+        }
+
+        private int findStepLabelIndex(String labelName) {
+            if (this.sequence == null || labelName == null || labelName.isEmpty() || this.stepIndex < 0
+                    || this.stepIndex >= this.sequence.getSteps().size()) {
+                return -1;
+            }
+            PathStep step = this.sequence.getSteps().get(this.stepIndex);
+            List<ActionData> actions = step == null ? null : step.getActions();
+            if (actions == null) {
+                return -1;
+            }
+            for (int i = 0; i < actions.size(); i++) {
+                ActionData candidate = actions.get(i);
+                if (candidate == null || candidate.type == null
+                        || !"label".equalsIgnoreCase(candidate.type.trim())) {
+                    continue;
+                }
+                String candidateName = candidate.params != null && candidate.params.has("labelName")
+                        ? candidate.params.get("labelName").getAsString().trim() : "";
+                if (labelName.equals(candidateName)) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        private void resetConditionWait() {
+            this.conditionWaitTicks = 0;
+            this.conditionWaitStep = -1;
+            this.conditionWaitAction = -1;
         }
 
         private ActionData resolveActionData(ActionData actionData, EntityPlayerSP player) {

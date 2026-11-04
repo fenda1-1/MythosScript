@@ -234,7 +234,8 @@ public final class ExpressionLanguageSupport {
         addVariables(variables, "Dropped-item filter field", "Fields available to dropped-item and experience-orb filters.",
                 "name", "id", "registry", "type", "entitytype", "count", "stacksize", "slot", "damage",
                 "meta", "hasnbt", "nbtraw", "rawnbt", "tooltip", "lore", "rarity", "distance", "dist",
-                "xp", "xpvalue", "experience", "experiencevalue", "alltext", "search");
+                "xp", "xpvalue", "experience", "experiencevalue", "alltext", "search",
+                "entityname", "dropname");
         BUILTIN_VARIABLE_COMPLETIONS = immutableSorted(variables);
 
         List<Completion> functions = new ArrayList<Completion>();

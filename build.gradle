@@ -193,6 +193,33 @@ jar {
     exclude 'lib/linux-*/**', 'lib/osx-*/**', 'lib/windows-aarch64/**'
 }
 
+// ---------- 独立调试小包（MythosDump） ----------
+// 只依赖 MC/Forge，不引用 MythosScript 自己的类，所以单独一个 sourceSet 就能出包。
+sourceSets {
+    dump {
+        java { srcDirs = ['src/dumpmod/java'] }
+        resources { srcDirs = ['src/dumpmod/resources'] }
+        compileClasspath += sourceSets.main.compileClasspath
+    }
+}
+
+task dumpJar(type: Jar) {
+    dependsOn sourceSets.dump.classesTaskName
+    archiveFileName = 'MythosDump-1.0.jar'
+    from sourceSets.dump.output
+    manifest {
+        attributes([
+            "Specification-Title": "MythosDump",
+            "Implementation-Title": "MythosDump",
+            "Implementation-Version": "1.0"
+        ])
+    }
+}
+
+reobf {
+    dumpJar { }
+}
+
 publishing {
     publications {
         mavenJava(MavenPublication) {

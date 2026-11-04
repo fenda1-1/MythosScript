@@ -684,7 +684,35 @@ public class ModUtils {
      * @param pos    目标位置（用于查找附近的实体）
      * @param range  查找范围
      */
+    public static void rightClickOnEntity(EntityPlayerSP player, Entity target) {
+        if (player == null || target == null || target.isDead) {
+            return;
+        }
+        net.minecraft.client.multiplayer.PlayerControllerMP controller =
+                com.mythos.mythosScriptMod.mcp.NexusSessions.boundController();
+        if (controller == null) {
+            return;
+        }
+        Vec3d eyes = player.getPositionEyes(1.0F);
+        AxisAlignedBB box = target.getEntityBoundingBox();
+        Vec3d center = new Vec3d((box.minX + box.maxX) * 0.5D,
+                (box.minY + box.maxY) * 0.5D, (box.minZ + box.maxZ) * 0.5D);
+        RayTraceResult hit = box.calculateIntercept(eyes, center);
+        Vec3d hitPosition = hit == null ? center : hit.hitVec;
+        EnumActionResult result = controller.interactWithEntity(player, target,
+                new RayTraceResult(target, hitPosition), EnumHand.MAIN_HAND);
+        if (result == EnumActionResult.PASS) {
+            result = controller.interactWithEntity(player, target, EnumHand.MAIN_HAND);
+        }
+        if (result == EnumActionResult.SUCCESS) {
+            player.swingArm(EnumHand.MAIN_HAND);
+        }
+        mythosScriptMod.LOGGER.info("[legacy_path] rightclickentity target={} id={} hit={} result={}",
+                target.getName(), target.getEntityId(), hitPosition, result);
+    }
+
     public static void rightClickOnNearestEntity(EntityPlayerSP player, BlockPos pos, double range) {
+
         rightClickOnNearestEntity(player, pos, range, false);
     }
 
@@ -723,7 +751,8 @@ public class ModUtils {
         }
 
         if (nearest != null) {
-            com.mythos.mythosScriptMod.mcp.NexusSessions.boundController().interactWithEntity(player, nearest, EnumHand.MAIN_HAND);
+            rightClickOnEntity(player, nearest);
+
             mythosScriptMod.LOGGER.info("Right clicked entity {} at {} preserveView={}", nearest.getName(), pos,
                     preserveView);
         } else {

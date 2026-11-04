@@ -80,6 +80,19 @@ public final class DroppedPickupTarget {
         return entity instanceof EntityXPOrb ? ((EntityXPOrb) entity).getXpValue() : 0;
     }
 
+    /** Raw entity name text (custom name tag first) so filters can match drop ownership. */
+    public static String getEntityName(Entity entity) {
+        if (entity == null) {
+            return "";
+        }
+        String customName = entity.getCustomNameTag();
+        if (customName != null && !customName.trim().isEmpty()) {
+            return customName;
+        }
+        String name = entity.getName();
+        return name == null ? "" : name;
+    }
+
     /** Search text used by the legacy name/NBT keyword lists. */
     public static String getSearchableText(Entity entity) {
         if (entity instanceof EntityXPOrb) {

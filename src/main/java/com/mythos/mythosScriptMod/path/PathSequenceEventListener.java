@@ -933,6 +933,11 @@ public class PathSequenceEventListener {
     private boolean followStopOnLost = true;
     private Entity followTargetEntity = null;
     private long followStartTime = 0L;
+    // 目标没挪动时不要每 tick 重下导航，否则人物会在目标两侧来回晃
+    private double followLastGotoX = 0.0D;
+    private double followLastGotoY = 0.0D;
+    private double followLastGotoZ = 0.0D;
+    private long followLastGotoMillis = 0L;
     // --- 新增结束 ---
 
     // --- 使用快捷栏物品动作状态 ---
@@ -1270,7 +1275,7 @@ public class PathSequenceEventListener {
             PathSequenceEventListener owner = e.getValue();
             if (owner != null && owner.backgroundRunner) {
                 NAVIGATION_OWNERS.remove(e.getKey());
-                return EmbeddedNavigationHandler.INSTANCE.stop();
+                return cancelPathingForBackgroundOnly();
             }
         }
         return false;
@@ -1284,7 +1289,20 @@ public class PathSequenceEventListener {
             return false;
         }
         NAVIGATION_OWNERS.remove(ownerKey == null ? "" : ownerKey);
-        return EmbeddedNavigationHandler.INSTANCE.stop();
+        return cancelPathingForBackgroundOnly();
+    }
+
+    /**
+     * Background runners may only cancel Baritone pathing. {@code stop()} routes
+     * through {@code EmbeddedNavigationHandler.executeBuiltinStop()}, which also
+     * calls {@code stopForegroundSequenceByActionForOwner(owner)} and
+     * {@code stopBackgroundRunnersForOwner(owner)} — so a background runner
+     * ending its own navigation silently killed the same owner's foreground
+     * sequence (report: foreground sequence died at the step where the escape /
+     * attack background sequence finished).
+     */
+    private static boolean cancelPathingForBackgroundOnly() {
+        return EmbeddedNavigationHandler.INSTANCE.cancelPathingOnly();
     }
 
     private boolean stopOwnedNavigation() {
@@ -1292,7 +1310,7 @@ public class PathSequenceEventListener {
             return false;
         }
         NAVIGATION_OWNERS.remove(owner());
-        return EmbeddedNavigationHandler.INSTANCE.stop();
+        return cancelPathingForBackgroundOnly();
     }
 
     private boolean stopNavigation() {
@@ -2414,6 +2432,10 @@ public class PathSequenceEventListener {
 
     public void stopTracking() {
         if (tracking || pendingLoopRestart) {
+            mythosScriptMod.LOGGER.warn("[sequence-stop-probe] sequence={} background={} step={} action={} tracking={} pendingRestart={} ownsNavigation={} attackSequenceRunning={}",
+                    currentSequence == null ? "<none>" : currentSequence.getName(), backgroundRunner,
+                    currentStepIndex, actionIndex, tracking, pendingLoopRestart, ownsNavigation(),
+                    KillAuraHandler.isAttackSequenceRunning(), new Exception("sequence stop caller"));
             boolean stopOwnedNavigation = backgroundRunner && ownsNavigation();
             SimulatedKeyInputManager.releasePathActionKeys(backgroundRunner);
             if (ModConfig.isDebugFlagEnabled(DebugModule.PATH_SEQUENCE) && ctxPlayer() != null) {
@@ -2443,6 +2465,7 @@ public class PathSequenceEventListener {
             resetForEachListState();
             resetForEachPointState();
             resetRetryBlockState();
+            resetFollowEntityState();
             releaseResources();
             if (stopOwnedNavigation) {
                 stopOwnedNavigation();
@@ -4099,6 +4122,10 @@ public class PathSequenceEventListener {
                 new PlayerListTriggerSupport.PlayerSnapshot(Collections.<PlayerListTriggerSupport.PlayerRecord>emptyList(), ""),
                 snapshot);
         return PlayerListTriggerSupport.matchesConfiguredPlayers(params, eventData);
+    }
+
+    public boolean evaluateConditionActionForAttackSequence(EntityPlayerSP player, ActionData actionData) {
+        return evaluateConditionAction(player, actionData);
     }
 
     private boolean evaluateConditionAction(EntityPlayerSP player, ActionData actionData) {
@@ -7993,6 +8020,10 @@ public class PathSequenceEventListener {
         }
 
         // 查找或更新目标实体
+        // 运行中把目标名字改了也要重选，否则会一直追着最早那个
+        if (followTargetEntity != null && !matchesFollowTargetName(followTargetEntity)) {
+            followTargetEntity = null;
+        }
         if (followTargetEntity == null || !followTargetEntity.isEntityAlive()) {
             followTargetEntity = findFollowTarget(player);
             if (followTargetEntity == null) {
@@ -8009,12 +8040,25 @@ public class PathSequenceEventListener {
         double distanceToTarget = player.getDistance(followTargetEntity);
         
         // 如果距离大于跟随距离，则导航到目标
-        if (distanceToTarget > followDistance + 0.5D) {
-            startNavigationGoto(
-                    followTargetEntity.posX,
-                    followTargetEntity.posY,
-                    followTargetEntity.posZ);
-        } else if (distanceToTarget < followDistance - 0.5D) {
+        // followDistance 填 0 表示贴着目标走，容差缩到 0.05，否则 0.5 格内就停住贴不上
+        double followTolerance = followDistance <= 0.0D ? 0.05D : 0.5D;
+        if (distanceToTarget > followDistance + followTolerance) {
+            double dx = followTargetEntity.posX - followLastGotoX;
+            double dy = followTargetEntity.posY - followLastGotoY;
+            double dz = followTargetEntity.posZ - followLastGotoZ;
+            boolean targetMoved = dx * dx + dy * dy + dz * dz > 0.25D; // 挪过半格才重算
+            boolean stale = System.currentTimeMillis() - followLastGotoMillis > 750L;
+            if (targetMoved || stale) {
+                startNavigationGoto(
+                        followTargetEntity.posX,
+                        followTargetEntity.posY,
+                        followTargetEntity.posZ);
+                followLastGotoX = followTargetEntity.posX;
+                followLastGotoY = followTargetEntity.posY;
+                followLastGotoZ = followTargetEntity.posZ;
+                followLastGotoMillis = System.currentTimeMillis();
+            }
+        } else if (distanceToTarget < followDistance - followTolerance) {
             // 如果太近，停止移动
             stopNavigation();
         }
@@ -8075,6 +8119,15 @@ public class PathSequenceEventListener {
         return matchesNearbyEntityType((EntityLivingBase) entity, followEntityType);
     }
 
+    private boolean matchesFollowTargetName(Entity entity) {
+        if (entity == null || followTargetName == null || followTargetName.isEmpty()) {
+            return true;
+        }
+        String name = entity.getName();
+        return name != null
+                && name.toLowerCase(Locale.ROOT).contains(followTargetName.toLowerCase(Locale.ROOT));
+    }
+
     private void resetFollowEntityState() {
         this.isFollowingEntity = false;
         this.followEntityType = "player";
@@ -8085,6 +8138,10 @@ public class PathSequenceEventListener {
         this.followStopOnLost = true;
         this.followTargetEntity = null;
         this.followStartTime = 0L;
+        this.followLastGotoX = 0.0D;
+        this.followLastGotoY = 0.0D;
+        this.followLastGotoZ = 0.0D;
+        this.followLastGotoMillis = 0L;
     }
 
     private void completeFollowEntityAction() {

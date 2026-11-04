@@ -28,6 +28,7 @@ public class HuntOrbitController {
     private double lastPlayerZ = Double.NaN;
     private int stuckTicks = 0;
     private int recoveryTicksRemaining = 0;
+    private int travelTicks = 0;
 
     public static final class OrbitConfig {
         private final double desiredDistance;
@@ -63,6 +64,46 @@ public class HuntOrbitController {
         this.active = true;
         updateStuckState(player);
         applyMovement(player, target, config);
+    }
+
+    /**
+     * 贴身档驱动：不走 Baritone 的方块中心 goto（落点只能是方块中心，站在目标相邻
+     * 方块里就已经差近 1 格），直接朝目标转身按前进键，一直顶到 stopDistance 以内
+     * 才松手。攻击距离填 0.85 时用户要的就是「和实体重叠」，所以这里就是要贴上去。
+     */
+    public void drivePointBlank(EntityPlayerSP player, EntityLivingBase target, double stopDistance) {
+        if (player == null || target == null || mc.gameSettings == null) {
+            stop();
+            return;
+        }
+
+        int targetEntityId = target.getEntityId();
+        if (!this.active || targetEntityId != this.activeTargetEntityId) {
+            releaseHeldKeys();
+            resetMovementTracking();
+            this.activeTargetEntityId = targetEntityId;
+        }
+        this.active = true;
+
+        double dx = target.posX - player.posX;
+        double dz = target.posZ - player.posZ;
+        double distance = Math.sqrt(dx * dx + dz * dz);
+        boolean arrived = distance <= Math.max(0.05D, stopDistance);
+
+        if (!arrived && distance > 1.0E-3D) {
+            // 前进键永远朝玩家自己的朝向前方，所以先转身对准目标，否则会往反方向顶。
+            float yaw = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0D);
+            player.rotationYaw = yaw;
+            player.prevRotationYaw = yaw;
+        }
+
+        setKeyState(mc.gameSettings.keyBindForward, !arrived);
+        setKeyState(mc.gameSettings.keyBindBack, false);
+        setKeyState(mc.gameSettings.keyBindLeft, false);
+        setKeyState(mc.gameSettings.keyBindRight, false);
+        setKeyState(mc.gameSettings.keyBindJump, false);
+        setKeyState(mc.gameSettings.keyBindSprint, !arrived && this.travelTicks > 6);
+        this.travelTicks = arrived ? 0 : this.travelTicks + 1;
     }
 
     public boolean isActive() {

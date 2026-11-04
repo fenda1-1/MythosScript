@@ -199,17 +199,41 @@ public final class InventoryItemFilterExpressionEngine {
 
     /** Matches a supported world drop, including an experience orb. */
     public static boolean matches(Entity entity, String expression, String rarity, double distance) {
-        if (entity instanceof EntityItem) {
-            return matches(((EntityItem) entity).getItem(), -1, expression, rarity, distance);
-        }
-        if (!(entity instanceof EntityXPOrb)) {
+        if (!(entity instanceof EntityItem) && !(entity instanceof EntityXPOrb)) {
             return false;
         }
         String text = safe(expression).trim();
         if (text.isEmpty()) {
             return false;
         }
-        return new Parser(text, ItemSnapshot.from((EntityXPOrb) entity, rarity, distance), false).parseExpression();
+        return new Parser(text, snapshotOfEntity(entity, rarity, distance), false).parseExpression();
+    }
+
+    /** Matches an item stack while exposing a world drop's entity name to the expression. */
+    public static boolean matches(ItemStack stack, int slotIndex, String expression, String rarity, double distance,
+            String entityName) {
+        if (stack == null || stack.isEmpty()) {
+            return false;
+        }
+        String text = safe(expression).trim();
+        if (text.isEmpty()) {
+            return false;
+        }
+        return new Parser(text, ItemSnapshot.from(stack, slotIndex, rarity, distance, entityName), false)
+                .parseExpression();
+    }
+
+    /** Builds the snapshot for a world drop so the entity name is available to expressions. */
+    private static ItemSnapshot snapshotOfEntity(Entity entity, String rarity, double distance) {
+        if (entity instanceof EntityItem) {
+            EntityItem itemEntity = (EntityItem) entity;
+            return ItemSnapshot.from(itemEntity.getItem(), -1, rarity, distance,
+                    DroppedPickupTarget.getEntityName(itemEntity));
+        }
+        if (entity instanceof EntityXPOrb) {
+            return ItemSnapshot.from((EntityXPOrb) entity, rarity, distance);
+        }
+        return ItemSnapshot.empty();
     }
 
     private static List<String> normalizeExpressions(List<String> expressions) {
@@ -247,6 +271,8 @@ public final class InventoryItemFilterExpressionEngine {
     private static final class ItemSnapshot {
         private final String displayName;
         private final String normalizedDisplayName;
+        private final String entityName;
+        private final String normalizedEntityName;
         private final String registryName;
         private final String normalizedRegistryName;
         private final String typeName;
@@ -272,9 +298,11 @@ public final class InventoryItemFilterExpressionEngine {
                 int itemDamage, boolean hasNbt, String rawNbt, String searchableText, String rarity, double distance,
                 int experienceValue,
                 List<String> tooltipLines, List<String> loreLines,
-                List<KeyValueEntry> keyValueEntries, Map<String, List<String>> valuesByKey) {
+                List<KeyValueEntry> keyValueEntries, Map<String, List<String>> valuesByKey, String entityName) {
             this.displayName = safe(displayName);
             this.normalizedDisplayName = normalizeComparableText(this.displayName);
+            this.entityName = safe(entityName);
+            this.normalizedEntityName = normalizeComparableText(this.entityName);
             this.registryName = safe(registryName);
             this.normalizedRegistryName = normalizeComparableText(this.registryName);
             this.typeName = safe(typeName);
@@ -300,7 +328,7 @@ public final class InventoryItemFilterExpressionEngine {
         private static ItemSnapshot empty() {
             return new ItemSnapshot("", "", "", 0, -1, 0, false, "", "", "", 0.0D, 0,
                     new ArrayList<String>(), new ArrayList<String>(),
-                    new ArrayList<KeyValueEntry>(), new LinkedHashMap<String, List<String>>());
+                    new ArrayList<KeyValueEntry>(), new LinkedHashMap<String, List<String>>(), "");
         }
 
         private static ItemSnapshot from(ItemStack stack, int slotIndex) {
@@ -308,8 +336,14 @@ public final class InventoryItemFilterExpressionEngine {
         }
 
         private static ItemSnapshot from(ItemStack stack, int slotIndex, String rarity, double distance) {
+            return from(stack, slotIndex, rarity, distance, "");
+        }
+
+        private static ItemSnapshot from(ItemStack stack, int slotIndex, String rarity, double distance,
+                String entityName) {
             if (stack == null || stack.isEmpty()) {
-                return empty();
+                ItemSnapshot blank = empty();
+                return entityName == null || entityName.trim().isEmpty() ? blank : blank.withEntityName(entityName);
             }
             String displayName = stripFormatting(stack.getDisplayName());
             Item item = stack.getItem();
@@ -338,7 +372,7 @@ public final class InventoryItemFilterExpressionEngine {
 
             return new ItemSnapshot(displayName, registryText, "item", stack.getCount(), slotIndex, stack.getItemDamage(),
                     stack.hasTagCompound(), rawNbt, searchableText, rarity, distance, 0, tooltipLines, loreLines, keyValueEntries,
-                    valuesByKey);
+                    valuesByKey, entityName);
         }
 
         private static ItemSnapshot from(EntityXPOrb orb, String rarity, double distance) {
@@ -350,7 +384,18 @@ public final class InventoryItemFilterExpressionEngine {
                     rarity == null ? "common" : rarity, distance,
                     DroppedPickupTarget.getExperienceValue(orb),
                     new ArrayList<String>(), new ArrayList<String>(),
-                    new ArrayList<KeyValueEntry>(), new LinkedHashMap<String, List<String>>());
+                    new ArrayList<KeyValueEntry>(), new LinkedHashMap<String, List<String>>(), DroppedPickupTarget.getEntityName(orb));
+        }
+
+        private ItemSnapshot withEntityName(String rawEntityName) {
+            return new ItemSnapshot(displayName, registryName, typeName, count, slotIndex, itemDamage, hasNbt,
+                    rawNbt, searchableText, rarity, distance, experienceValue, tooltipLines, loreLines,
+                    keyValueEntries, valuesByKey, rawEntityName);
+        }
+
+        private boolean matchesEntityNameText(String text) {
+            String normalized = normalizeComparableText(text);
+            return !normalized.isEmpty() && normalizedEntityName.contains(normalized);
         }
 
         private boolean matchesNbtText(String text) {
@@ -1109,6 +1154,12 @@ public final class InventoryItemFilterExpressionEngine {
                 case "namecontains":
                     requireExactArgCount(functionName, rawArgs, 1);
                     return containsNormalized(snapshot.displayName, resolveRawText(rawArgs.get(0)));
+                case "entityname":
+                case "entitynamecontains":
+                case "dropname":
+                case "dropnamecontains":
+                    requireExactArgCount(functionName, rawArgs, 1);
+                    return snapshot.matchesEntityNameText(resolveRawText(rawArgs.get(0)));
                 case "idcontains":
                 case "registrycontains":
                     requireExactArgCount(functionName, rawArgs, 1);
@@ -1424,6 +1475,9 @@ public final class InventoryItemFilterExpressionEngine {
                 case "alltext":
                 case "search":
                     return snapshot.searchableText;
+                case "entityname":
+                case "dropname":
+                    return snapshot.entityName;
                 default:
                     throw error("未知字段或函数名: " + token);
             }

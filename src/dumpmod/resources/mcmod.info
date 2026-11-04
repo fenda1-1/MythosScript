@@ -1,0 +1,17 @@
+[
+{
+  "modid": "mythosdump",
+  "name": "MythosDump",
+  "description": "调试用：把脚边掉落物的完整信息导出到剪贴板。按 K 或在聊天框输入 /mdump [半径]。",
+  "version": "1.0",
+  "mcversion": "1.12.2",
+  "authorList": [],
+  "credits": "",
+  "logoFile": "",
+  "url": "",
+  "updateUrl": "",
+  "parent": "",
+  "screenshots": [],
+  "dependencies": []
+}
+]

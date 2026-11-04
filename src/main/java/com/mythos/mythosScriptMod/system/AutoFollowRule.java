@@ -159,7 +159,7 @@ public class AutoFollowRule {
         }
 
         List<AutoFollowHandler.Point> sanitized = new ArrayList<>();
-        for (AutoFollowHandler.Point point : returnPoints) {
+        for (AutoFollowHandler.Point point : new ArrayList<>(returnPoints)) {
             if (point != null && isPointWithinBounds(point)) {
                 sanitized.add(copyPoint(point));
             }
@@ -170,8 +170,10 @@ public class AutoFollowRule {
             sanitized.add(copyPoint(point3));
         }
 
-        returnPoints.clear();
-        returnPoints.addAll(sanitized);
+        if (!samePoints(returnPoints, sanitized)) {
+            returnPoints.clear();
+            returnPoints.addAll(sanitized);
+        }
 
         if (returnStayMillis <= 0) {
             returnStayMillis = DEFAULT_RETURN_STAY_MILLIS;
@@ -286,14 +288,47 @@ public class AutoFollowRule {
             return;
         }
         List<String> cleaned = new ArrayList<>();
-        for (String value : values) {
+        for (String value : new ArrayList<>(values)) {
             String normalized = KillAuraHandler.normalizeFilterName(value);
             if (!normalized.isEmpty() && !containsIgnoreCase(cleaned, normalized)) {
                 cleaned.add(normalized);
             }
         }
+        if (cleaned.equals(values)) {
+            return;
+        }
         values.clear();
         values.addAll(cleaned);
+    }
+
+    private static boolean samePoints(List<AutoFollowHandler.Point> left, List<AutoFollowHandler.Point> right) {
+        if (left == null || right == null) {
+            return left == right;
+        }
+        if (left.size() != right.size()) {
+            return false;
+        }
+        for (int i = 0; i < left.size(); i++) {
+            AutoFollowHandler.Point a = left.get(i);
+            AutoFollowHandler.Point b = right.get(i);
+            if (a == null || b == null) {
+                if (a != b) {
+                    return false;
+                }
+                continue;
+            }
+            if (Double.compare(a.x, b.x) != 0 || Double.compare(a.z, b.z) != 0) {
+                return false;
+            }
+            if (a.y == null || b.y == null) {
+                if (a.y != b.y) {
+                    return false;
+                }
+            } else if (Double.compare(a.y.doubleValue(), b.y.doubleValue()) != 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean containsIgnoreCase(List<String> values, String target) {

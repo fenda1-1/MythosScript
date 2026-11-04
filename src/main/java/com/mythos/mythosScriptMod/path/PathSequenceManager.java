@@ -2882,7 +2882,9 @@ public class PathSequenceManager {
                     };
                 case "rightclickentity":
                     final BlockPos entityPos = tryParseTargetPos(params);
-                    final double range = params.get("range").getAsDouble();
+                    final double range = params.has("range") && !params.get("range").isJsonNull()
+                            ? params.get("range").getAsDouble()
+                            : 3.0D;
                     final String entityLocatorMode = params.has("locatorMode")
                             ? params.get("locatorMode").getAsString()
                             : ActionTargetLocator.TARGET_MODE_POSITION;
@@ -2902,8 +2904,8 @@ public class PathSequenceManager {
                                         entityLocatorText);
                                 return;
                             }
-                            com.mythos.mythosScriptMod.mcp.NexusSessions.boundController().interactWithEntity(player, targetEntity,
-                                    EnumHand.MAIN_HAND);
+                            ModUtils.rightClickOnEntity(player, targetEntity);
+
                             return;
                         }
                         if (entityPos == null) {

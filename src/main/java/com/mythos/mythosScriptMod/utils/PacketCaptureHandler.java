@@ -25,6 +25,7 @@ import com.mythos.mythosScriptMod.PerformanceMonitor;
 import com.mythos.mythosScriptMod.config.DebugModule;
 import com.mythos.mythosScriptMod.config.ModConfig;
 import com.mythos.mythosScriptMod.gui.packet.PacketFilterConfig;
+import com.mythos.mythosScriptMod.handlers.KillAuraHandler;
 import com.mythos.mythosScriptMod.path.PathSequenceEventListener;
 import com.mythos.mythosScriptMod.path.node.NodeTriggerManager;
 import com.mythos.mythosScriptMod.path.trigger.LegacySequenceTriggerManager;
@@ -648,7 +649,13 @@ public class PacketCaptureHandler extends ChannelDuplexHandler {
     }
 
     private boolean isRecentPacketTextFeedNeeded() {
-        return PathSequenceEventListener.foregroundRunner() != null && PathSequenceEventListener.foregroundRunner().isTracking();
+        PathSequenceEventListener runner = PathSequenceEventListener.foregroundRunner();
+        if (runner != null && runner.isTracking()) {
+            return true;
+        }
+        // 杀戮光环的执行序列是独立跑的一份，不经过路径序列前台 runner，
+        // 这里必须单独放行，否则「条件分支-数据包文本」永远是空缓存。
+        return KillAuraHandler.isAttackSequenceRunning();
     }
 
     private boolean enqueueBusinessTask(Runnable task) {
