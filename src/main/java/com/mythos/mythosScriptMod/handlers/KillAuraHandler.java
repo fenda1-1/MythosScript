@@ -12436,6 +12436,9 @@ public class KillAuraHandler implements AbstractGameEventListener {
         private int conditionWaitTicks = 0;
         private int conditionWaitStep = -1;
         private int conditionWaitAction = -1;
+        private int ifElseStep = -1;
+        private int ifElseThenEnd = -1;
+        private int ifElseEnd = -1;
 
         boolean isRunning() {
             return this.sequence != null;
@@ -12466,6 +12469,9 @@ public class KillAuraHandler implements AbstractGameEventListener {
             this.targetEntityId = Integer.MIN_VALUE;
             this.runtimeVariables.clear();
             this.heldKeys.clear();
+            this.ifElseStep = -1;
+            this.ifElseThenEnd = -1;
+            this.ifElseEnd = -1;
             resetConditionWait();
         }
 
@@ -12499,6 +12505,12 @@ public class KillAuraHandler implements AbstractGameEventListener {
                     continue;
                 }
 
+                if (this.ifElseStep == this.stepIndex && this.actionIndex > this.ifElseThenEnd) {
+                    this.actionIndex = Math.min(actions.size(), this.ifElseEnd + 1);
+                    this.ifElseStep = -1;
+                    this.tickDelay = 1;
+                    return;
+                }
                 ActionData rawAction = actions.get(this.actionIndex);
                 ActionData resolvedAction = resolveActionData(rawAction, player);
                 if (resolvedAction == null || resolvedAction.type == null) {
@@ -12544,6 +12556,49 @@ public class KillAuraHandler implements AbstractGameEventListener {
         }
 
         private boolean handleControlAction(EntityPlayerSP player, ActionData actionData, String actionType) {
+            if ("capture_entity_list".equals(actionType)) {
+                PathSequenceEventListener.captureEntityListForAttackSequence(player, actionData.params, this.runtimeVariables);
+                this.actionIndex++;
+                this.tickDelay = 2;
+                return true;
+            }
+            if ("if_else".equals(actionType)) {
+                JsonObject params = actionData.params;
+                List<String> expressions = readSequenceExpressionList(params);
+                if (expressions.isEmpty() && params != null && params.has("conditionsText")) {
+                    for (String part : params.get("conditionsText").getAsString().split("\\r?\\n|;|；")) {
+                        if (!part.trim().isEmpty()) expressions.add(part.trim());
+                    }
+                }
+                boolean matched = !expressions.isEmpty();
+                for (String expression : expressions) {
+                    try {
+                        if (!LegacyActionRuntime.evaluateExpression(expression, params, this.runtimeVariables,
+                                player, this.sequence, this.stepIndex, this.actionIndex)) {
+                            matched = false;
+                            break;
+                        }
+                    } catch (Exception e) {
+                        mythosScriptMod.LOGGER.warn("[kill_aura_sequence] 条件块表达式解析失败: {}", expression, e);
+                        matched = false;
+                        break;
+                    }
+                }
+                int thenCount = params != null && params.has("thenCount") ? Math.max(0, params.get("thenCount").getAsInt()) : 1;
+                int elseCount = params != null && params.has("elseCount") ? Math.max(0, params.get("elseCount").getAsInt()) : 0;
+                int start = this.actionIndex + 1;
+                if (matched && thenCount > 0) {
+                    this.ifElseStep = elseCount > 0 ? this.stepIndex : -1;
+                    this.ifElseThenEnd = start + thenCount - 1;
+                    this.ifElseEnd = start + thenCount + elseCount - 1;
+                    this.actionIndex = start;
+                } else {
+                    this.ifElseStep = -1;
+                    this.actionIndex = matched ? start + thenCount + elseCount : start + thenCount;
+                }
+                this.tickDelay = 1;
+                return true;
+            }
             if (actionType.startsWith("condition_") || actionType.startsWith("wait_until_")) {
                 return handleConditionalAction(player, actionData, actionType);
             }

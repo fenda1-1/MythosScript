@@ -5888,7 +5888,16 @@ public class PathSequenceEventListener {
         }
     }
 
+    public static void captureEntityListForAttackSequence(EntityPlayerSP player, JsonObject params,
+            ScopedRuntimeVariables variables) {
+        instance.captureEntityList(player, params, variables);
+    }
+
     private void captureEntityList(EntityPlayerSP player, JsonObject params) {
+        captureEntityList(player, params, runtimeVariables);
+    }
+
+    private void captureEntityList(EntityPlayerSP player, JsonObject params, ScopedRuntimeVariables runtimeVariables) {
         String varName = params != null && params.has("varName")
                 ? params.get("varName").getAsString().trim()
                 : "entities";
