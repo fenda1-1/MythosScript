@@ -313,17 +313,24 @@ public class AutoFollowHandler {
             }
         }
         ensureCategoriesSynced();
-        rtFor("").activeRule = null;
+        // 规则文件是按配置 owner（会话/账号）分目录存的，运行态也必须落到同一个
+        // owner 上：以前这里固定写 rtFor("")，于是 bot 会话从盘上读到的启用规则
+        // 被塞进了人类/默认那份 RuntimeState —— bot 自己的 state 里 activeRule
+        // 还是 null，界面又显示着关，表现就是「切走以后主号还在自己动、关不掉」。
+        String owner = ProfileManager.currentConfigOwner();
+        RuntimeState state = rtFor(owner);
+        state.activeRule = null;
+        state.lastQuickToggleRuleName = "";
         for (AutoFollowRule rule : snapshotRules()) {
             rule.updateBounds();
             rule.ensureReturnPoints();
             if (rule.enabled) {
-                rtFor("").activeRule = rule;
-                rtFor("").lastQuickToggleRuleName = rule.name == null ? "" : rule.name.trim();
+                state.activeRule = rule;
+                state.lastQuickToggleRuleName = rule.name == null ? "" : rule.name.trim();
                 break;
             }
         }
-        resetPatrolState();
+        resetPatrolState(state);
     }
 
     public static synchronized void saveFollowConfig() {
@@ -685,12 +692,20 @@ public class AutoFollowHandler {
     }
 
     private static void resetPatrolState() {
-        rt().currentReturnPointIndex = 0;
-        rt().patrolWaitingAtPoint = false;
-        rt().patrolWaitStartMs = 0L;
-        resetPatrolStuckMonitor();
-        rt().randomPatrolPoint = null;
-        rt().centerReturnCommandIssued = false;
+        resetPatrolState(rt());
+    }
+
+    /**
+     * 按指定运行态重置巡逻进度。加载配置时当前线程的 tick owner 未必等于配置
+     * owner，所以不能走「隐式解析」的那个重载。
+     */
+    private static void resetPatrolState(RuntimeState state) {
+        state.currentReturnPointIndex = 0;
+        state.patrolWaitingAtPoint = false;
+        state.patrolWaitStartMs = 0L;
+        resetPatrolStuckMonitor(state);
+        state.randomPatrolPoint = null;
+        state.centerReturnCommandIssued = false;
     }
 
     private static List<AutoFollowRule> snapshotRules() {
@@ -1342,8 +1357,12 @@ public class AutoFollowHandler {
     }
 
     private static void resetPatrolStuckMonitor() {
-        rt().lastPatrolProgressPosition = null;
-        rt().patrolStoppedSinceMs = 0L;
+        resetPatrolStuckMonitor(rt());
+    }
+
+    private static void resetPatrolStuckMonitor(RuntimeState state) {
+        state.lastPatrolProgressPosition = null;
+        state.patrolStoppedSinceMs = 0L;
     }
 
     private static Point getCurrentReturnPoint() {
