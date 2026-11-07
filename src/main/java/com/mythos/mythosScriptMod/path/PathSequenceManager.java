@@ -2282,6 +2282,13 @@ public class PathSequenceManager {
         /** Optional server address guard; empty keeps legacy cross-server behavior. */
         private String targetServer = "";
 
+        /** 执行过程中玩家死亡后的处理方式：不处理 / 从头执行 / 从指定步骤执行。 */
+        public static final String DEATH_ACTION_NONE = "NONE";
+        public static final String DEATH_ACTION_RESTART_BEGINNING = "RESTART_BEGINNING";
+        public static final String DEATH_ACTION_RESTART_STEP = "RESTART_STEP";
+        private String deathAction = DEATH_ACTION_RESTART_BEGINNING;
+        private int deathRestartStepIndex = 1;
+
         private int loopDelayTicks = 20;
 
         public PathSequence(String name) {
@@ -2303,6 +2310,8 @@ public class PathSequenceManager {
             this.subCategory = other.subCategory;
             this.note = other.note;
             this.targetServer = other.targetServer;
+            this.deathAction = other.deathAction;
+            this.deathRestartStepIndex = other.deathRestartStepIndex;
             this.loopDelayTicks = other.loopDelayTicks;
             for (PathStep step : other.steps) {
                 this.steps.add(new PathStep(step, preservePersistentUuids));
@@ -2315,6 +2324,27 @@ public class PathSequenceManager {
 
         public void setLoopDelayTicks(int ticks) {
             this.loopDelayTicks = ticks;
+        }
+
+        public String getDeathAction() {
+            return deathAction == null ? DEATH_ACTION_RESTART_BEGINNING : deathAction;
+        }
+
+        public void setDeathAction(String value) {
+            String normalized = value == null ? "" : value.trim().toUpperCase(java.util.Locale.ROOT);
+            if (!DEATH_ACTION_NONE.equals(normalized) && !DEATH_ACTION_RESTART_STEP.equals(normalized)) {
+                normalized = DEATH_ACTION_RESTART_BEGINNING;
+            }
+            this.deathAction = normalized;
+        }
+
+        /** 死亡后从第几步开始（1 起）；实际使用时按步骤总数收敛。 */
+        public int getDeathRestartStepIndex() {
+            return deathRestartStepIndex;
+        }
+
+        public void setDeathRestartStepIndex(int value) {
+            this.deathRestartStepIndex = Math.max(1, value);
         }
 
         public void addStep(PathStep step) {
@@ -2511,6 +2541,10 @@ public class PathSequenceManager {
                         sequence.setNonInterruptingExecution(seqObj.get("nonInterruptingExecution").getAsBoolean());
                     if (seqObj.has("lockConflictPolicy"))
                         sequence.setLockConflictPolicy(seqObj.get("lockConflictPolicy").getAsString());
+                    if (seqObj.has("deathAction"))
+                        sequence.setDeathAction(seqObj.get("deathAction").getAsString());
+                    if (seqObj.has("deathRestartStepIndex"))
+                        sequence.setDeathRestartStepIndex(seqObj.get("deathRestartStepIndex").getAsInt());
                     if (seqObj.has("category")) {
                         sequence.setCategory(seqObj.get("category").getAsString());
                     } else {
@@ -3406,6 +3440,8 @@ public class PathSequenceManager {
             seqObj.addProperty("singleExecution", seq.isSingleExecution());
             seqObj.addProperty("nonInterruptingExecution", seq.isNonInterruptingExecution());
             seqObj.addProperty("lockConflictPolicy", seq.getLockConflictPolicy());
+            seqObj.addProperty("deathAction", seq.getDeathAction());
+            seqObj.addProperty("deathRestartStepIndex", seq.getDeathRestartStepIndex());
             seqObj.addProperty("category", seq.getCategory());
             if (seq.getSubCategory() != null && !seq.getSubCategory().trim().isEmpty()) {
                 seqObj.addProperty("subCategory", seq.getSubCategory());

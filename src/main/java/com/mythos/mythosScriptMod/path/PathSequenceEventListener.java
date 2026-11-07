@@ -407,6 +407,10 @@ public class PathSequenceEventListener {
 
     public static int loopDelayTicks = 20;
 
+    // 死亡挂起：服务端在玩家死亡后会把人传走，序列继续走下一步只会在错误位置乱跑。
+    // 必须每 tick 检测，靠条件动作抓不住——自动复活会让血量瞬间回满，动作级判定看不到死亡窗口。
+    private boolean deathRestartPending = false;
+
     // --- 新增：狩猎状态变量 ---
     private boolean isHunting = false;
     private double huntRadius;
@@ -2445,6 +2449,7 @@ public class PathSequenceEventListener {
             resetPauseStateForSequenceLifecycle("stopTracking", false);
             this.tracking = false;
             this.pendingLoopRestart = false;
+            this.deathRestartPending = false;
             this.debugIgnoreBreakpointKey = "";
             resetStepPathRetryMonitor();
             recordDebugTrace("序列停止: " + (currentSequence != null ? currentSequence.getName() : "unknown"));
@@ -2834,6 +2839,37 @@ public class PathSequenceEventListener {
 
         if (isPaused) {
             return;
+        }
+
+        // 死亡保护：死亡会被服务端传走，继续推进只会在错误位置把后续步骤执行一遍。
+        // 每 tick 检测一次，等重生满血后按序列自己的设置决定从头执行还是从指定步骤继续。
+        String deathAction = currentSequence == null ? PathSequence.DEATH_ACTION_RESTART_BEGINNING
+                : currentSequence.getDeathAction();
+        boolean deathGuardEnabled = !PathSequence.DEATH_ACTION_NONE.equals(deathAction);
+        if (deathGuardEnabled && (eventPlayer.isDead || eventPlayer.getHealth() <= 0.0F)) {
+            if (!deathRestartPending) {
+                deathRestartPending = true;
+                resetHuntState();
+                stopNavigation();
+                if (currentSequence != null) {
+                    setStatus(currentSequence.getName() + " | 玩家死亡，等待重生后"
+                            + (PathSequence.DEATH_ACTION_RESTART_STEP.equals(deathAction)
+                                    ? "从第 " + Math.max(1, currentSequence.getDeathRestartStepIndex()) + " 步执行"
+                                    : "重头执行"));
+                }
+                recordDebugTrace("玩家死亡，序列已挂起");
+            }
+            return;
+        }
+        if (!deathGuardEnabled) {
+            deathRestartPending = false;
+        } else if (deathRestartPending) {
+            deathRestartPending = false;
+            int deathTargetStep = PathSequence.DEATH_ACTION_RESTART_STEP.equals(deathAction) && currentSequence != null
+                    ? Math.max(1, currentSequence.getDeathRestartStepIndex())
+                    : 1;
+            restartSequenceAtStep(deathTargetStep - 1, "player_death_restart",
+                    "玩家重生，序列从第 " + deathTargetStep + " 步执行", "死亡重开");
         }
 
         // --- 核心修复 #1：将 eventPlayer 强制转换为 (EntityPlayerSP) ---
@@ -3528,6 +3564,12 @@ public class PathSequenceEventListener {
     }
 
     private boolean restartSequenceFromBeginning(String reason, String statusSuffix, String debugPrefix) {
+        return restartSequenceAtStep(0, reason, statusSuffix, debugPrefix);
+    }
+
+    /** 从指定步骤（0 起）重新开始当前序列；越界时收敛到第一步或最后一步。 */
+    private boolean restartSequenceAtStep(int startStepIndex, String reason, String statusSuffix,
+            String debugPrefix) {
         if (currentSequence == null || currentSequence.getSteps().isEmpty()) {
             markExecutionResult(false, reason == null ? "seek_retry_restart_failed" : reason);
             stopTracking();
@@ -3548,7 +3590,8 @@ public class PathSequenceEventListener {
         resetRetryBlockState();
         releaseResources();
 
-        this.currentStepIndex = 0;
+        int restartStepCount = currentSequence.getSteps().size();
+        this.currentStepIndex = Math.max(0, Math.min(startStepIndex, restartStepCount - 1));
         this.actionIndex = 0;
         this.atTarget = false;
         resetStepArrivalWaitState();

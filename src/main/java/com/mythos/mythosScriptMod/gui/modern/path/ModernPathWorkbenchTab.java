@@ -1011,6 +1011,9 @@ public final class ModernPathWorkbenchTab implements ModernSettingsTab {
             } else if (menuBounds != null) {
                 drawMenu(fontRenderer, logicalMouseX, logicalMouseY);
             }
+            if (deathRulePanelOpen) {
+                drawDeathRulePanel(fontRenderer, logicalMouseX, logicalMouseY);
+            }
             if (customizeZone != null) {
                 drawCustomizePanel(fontRenderer, logicalMouseX, logicalMouseY);
             }
@@ -1049,6 +1052,18 @@ public final class ModernPathWorkbenchTab implements ModernSettingsTab {
         }
         if (modalMode != ModalMode.NONE) {
             return handleModalClick(mouseX, mouseY, mouseButton);
+        }
+        if (deathRuleIconBounds != null && deathRuleIconBounds.contains(mouseX, mouseY)) {
+            deathRulePanelOpen = selectedSequence != null && !deathRulePanelOpen;
+            return true;
+        }
+        if (deathRulePanelOpen) {
+            if (handleDeathRuleClick(mouseX, mouseY)) {
+                return true;
+            }
+            if (deathRulePanelBounds == null || !deathRulePanelBounds.contains(mouseX, mouseY)) {
+                deathRulePanelOpen = false;
+            }
         }
         if (customizeZone != null) {
             return handleCustomizeClick(mouseX, mouseY, mouseButton);
@@ -2555,6 +2570,8 @@ public final class ModernPathWorkbenchTab implements ModernSettingsTab {
             sequenceNoteBounds = null;
             sequenceNoteColorChips = null;
             sequenceNoteFormatChips = null;
+            deathRuleIconBounds = null;
+            deathRulePanelOpen = false;
             return;
         }
         int panelY = stepOptionsToggleBounds.bottom() + 4;
@@ -2597,13 +2614,32 @@ public final class ModernPathWorkbenchTab implements ModernSettingsTab {
         int loopFieldX = labelX + loopLabelWidth + 18;
         int loopWidth = Math.min(64, Math.max(36, stepOptionsPanelBounds.width / 6));
         sequenceLoopBounds = new ModernMainLayout.Rect(loopFieldX, inputY, loopWidth, 18);
+        deathRuleIconBounds = selectedSequence == null ? null
+                : new ModernMainLayout.Rect(stepOptionsPanelBounds.right() - 23, inputY, 18, 18);
+        if (deathRuleIconBounds == null) {
+            deathRulePanelOpen = false;
+        }
+        int noteRight = deathRuleIconBounds == null
+                ? stepOptionsPanelBounds.right() - 5
+                : deathRuleIconBounds.x - 4;
         sequenceNoteBounds = new ModernMainLayout.Rect(sequenceLoopBounds.right() + 8, inputY,
-                Math.max(1, stepOptionsPanelBounds.right() - sequenceLoopBounds.right() - 10), 18);
+                Math.max(1, noteRight - sequenceLoopBounds.right() - 8), 18);
         drawField(font, "sequence.loop", sequenceLoopBounds, isEditableSequence(), "20", mouseX, mouseY);
         drawSequenceNoteButton(font, sequenceNoteBounds, mouseX, mouseY);
+        if (deathRuleIconBounds != null) {
+            drawDeathRuleIcon(font, deathRuleIconBounds, mouseX, mouseY);
+        }
         sequenceNoteColorChips = null;
         sequenceNoteFormatChips = null;
     }
+
+    private ModernMainLayout.Rect deathRuleIconBounds;
+    private ModernMainLayout.Rect deathRulePanelBounds;
+    private ModernMainLayout.Rect deathRuleModeBeginBounds;
+    private ModernMainLayout.Rect deathRuleModeStepBounds;
+    private ModernMainLayout.Rect deathRuleStepMinusBounds;
+    private ModernMainLayout.Rect deathRuleStepPlusBounds;
+    private boolean deathRulePanelOpen;
 
     private ModernMainLayout.Rect stepRunBounds;
     private ModernMainLayout.Rect stepGetCoordsBounds;
@@ -5139,6 +5175,114 @@ public final class ModernPathWorkbenchTab implements ModernSettingsTab {
         String help = ActionEditorFieldHelp.tooltip(selectedAction == null ? "" : selectedAction.type,
                 field.key, field.hint, args);
         return help.isEmpty() ? safe(field.label) : help;
+    }
+
+    private void drawDeathRuleIcon(FontRenderer font, ModernMainLayout.Rect rect, int mouseX, int mouseY) {
+        boolean hovered = rect.contains(mouseX, mouseY);
+        boolean active = deathRulePanelOpen || (selectedSequence != null
+                && !PathSequence.DEATH_ACTION_NONE.equalsIgnoreCase(selectedSequence.getDeathAction()));
+        ModernUiRenderer.drawSubtlePanel(rect.x, rect.y, rect.width, rect.height, 4,
+                hovered ? ModernUiRenderer.SURFACE_HOVER : ModernUiRenderer.SURFACE,
+                active ? ModernUiRenderer.ACCENT : ModernUiRenderer.BORDER_SUBTLE);
+        ModernUiRenderer.drawText(font, "gui.modern.path.wb.death.icon", rect.x + 4, rect.y + 5,
+                hovered ? ModernUiRenderer.TEXT : ModernUiRenderer.SUBTLE_TEXT, Math.max(1, rect.width - 6));
+        if (hovered) {
+            hoveredTooltip = "gui.modern.path.wb.death.iconTip";
+        }
+    }
+
+    private void drawDeathRulePanel(FontRenderer font, int mouseX, int mouseY) {
+        deathRulePanelBounds = null;
+        deathRuleModeBeginBounds = null;
+        deathRuleModeStepBounds = null;
+        deathRuleStepMinusBounds = null;
+        deathRuleStepPlusBounds = null;
+        if (!deathRulePanelOpen || selectedSequence == null || deathRuleIconBounds == null) {
+            return;
+        }
+        int width = 212;
+        int height = 80;
+        int x = Math.max(stepBounds.x + 2,
+                Math.min(deathRuleIconBounds.right() - width, stepBounds.right() - width - 2));
+        int y = deathRuleIconBounds.bottom() + 3;
+        if (y + height > stepBounds.bottom() - 2) {
+            y = Math.max(stepBounds.y + 2, deathRuleIconBounds.y - height - 3);
+        }
+        deathRulePanelBounds = new ModernMainLayout.Rect(x, y, width, height);
+        ModernUiRenderer.drawSubtlePanel(x, y, width, height, 5, ModernUiRenderer.SHELL_RAISED,
+                ModernUiRenderer.ACCENT);
+        ModernUiRenderer.drawText(font, "gui.modern.path.wb.death.title", x + 8, y + 6,
+                ModernUiRenderer.TEXT, Math.max(1, width - 16));
+        boolean editable = isEditableSequence();
+        boolean stepMode = PathSequence.DEATH_ACTION_RESTART_STEP
+                .equalsIgnoreCase(selectedSequence.getDeathAction());
+        int gap = 6;
+        int buttonWidth = Math.max(1, (width - 16 - gap) / 2);
+        deathRuleModeBeginBounds = new ModernMainLayout.Rect(x + 8, y + 24, buttonWidth, 18);
+        deathRuleModeStepBounds = new ModernMainLayout.Rect(x + 8 + buttonWidth + gap, y + 24, buttonWidth, 18);
+        drawOptionToggle(font, deathRuleModeBeginBounds, "gui.modern.path.wb.death.begin", !stepMode, editable,
+                "gui.modern.path.wb.death.tip", mouseX, mouseY);
+        drawOptionToggle(font, deathRuleModeStepBounds, "gui.modern.path.wb.death.step", stepMode, editable,
+                "gui.modern.path.wb.death.tip", mouseX, mouseY);
+        int rowY = y + 52;
+        ModernUiRenderer.drawText(font, "gui.modern.path.wb.death.stepLabel", x + 8, rowY + 5,
+                stepMode ? ModernUiRenderer.TEXT : ModernUiRenderer.MUTED_TEXT, 40);
+        int total = Math.max(1, selectedSequence.getSteps().size());
+        int index = Math.max(1, Math.min(selectedSequence.getDeathRestartStepIndex(), total));
+        deathRuleStepMinusBounds = new ModernMainLayout.Rect(x + 52, rowY, 18, 18);
+        deathRuleStepPlusBounds = new ModernMainLayout.Rect(x + 106, rowY, 18, 18);
+        drawButton(font, deathRuleStepMinusBounds, "-", false, false, editable && stepMode, mouseX, mouseY);
+        drawButton(font, deathRuleStepPlusBounds, "+", false, false, editable && stepMode, mouseX, mouseY);
+        ModernMainLayout.Rect valueBounds = new ModernMainLayout.Rect(x + 74, rowY, 28, 18);
+        ModernUiRenderer.drawSubtlePanel(valueBounds.x, valueBounds.y, valueBounds.width, valueBounds.height, 4,
+                ModernUiRenderer.SURFACE, ModernUiRenderer.BORDER_SUBTLE);
+        drawCenteredButtonText(font, index + "/" + total, valueBounds, ModernUiRenderer.TEXT);
+    }
+
+    private boolean handleDeathRuleClick(int mouseX, int mouseY) {
+        if (selectedSequence == null || deathRulePanelBounds == null) {
+            return false;
+        }
+        if (deathRuleModeBeginBounds != null && deathRuleModeBeginBounds.contains(mouseX, mouseY)) {
+            if (isEditableSequence()) {
+                pushHistory("death-action-begin");
+                selectedSequence.setDeathAction(PathSequence.DEATH_ACTION_RESTART_BEGINNING);
+                dirty = true;
+            }
+            return true;
+        }
+        if (deathRuleModeStepBounds != null && deathRuleModeStepBounds.contains(mouseX, mouseY)) {
+            if (isEditableSequence()) {
+                pushHistory("death-action-step");
+                selectedSequence.setDeathAction(PathSequence.DEATH_ACTION_RESTART_STEP);
+                dirty = true;
+            }
+            return true;
+        }
+        if (deathRuleStepMinusBounds != null && deathRuleStepMinusBounds.contains(mouseX, mouseY)) {
+            adjustDeathRestartStep(-1);
+            return true;
+        }
+        if (deathRuleStepPlusBounds != null && deathRuleStepPlusBounds.contains(mouseX, mouseY)) {
+            adjustDeathRestartStep(1);
+            return true;
+        }
+        return false;
+    }
+
+    private void adjustDeathRestartStep(int delta) {
+        if (!isEditableSequence() || selectedSequence == null) {
+            return;
+        }
+        int total = Math.max(1, selectedSequence.getSteps().size());
+        int current = Math.max(1, Math.min(selectedSequence.getDeathRestartStepIndex(), total));
+        int next = Math.max(1, Math.min(total, current + delta));
+        if (next == current) {
+            return;
+        }
+        pushHistory("death-restart-step");
+        selectedSequence.setDeathRestartStepIndex(next);
+        dirty = true;
     }
 
     private void drawIconButton(ModernMainLayout.Rect rect, String icon, int mouseX, int mouseY, String tooltip) {
