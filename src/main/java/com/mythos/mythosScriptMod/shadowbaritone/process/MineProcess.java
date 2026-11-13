@@ -63,6 +63,14 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
     private int desiredQuantity;
     private int tickCount;
 
+    private int miningDebugTicks;
+
+    private void miningDebug(String message) {
+        com.mythos.mythosScriptMod.config.ModConfig.debugLog(
+                com.mythos.mythosScriptMod.config.DebugModule.MINING,
+                "[mine] thread=" + Thread.currentThread().getName() + " " + message);
+    }
+
     public MineProcess(Baritone baritone) {
         super(baritone);
     }
@@ -74,6 +82,14 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
 
     @Override
     public PathingCommand onTick(boolean calcFailed, boolean isSafeToCancel) {
+        if (com.mythos.mythosScriptMod.config.ModConfig.isDebugFlagEnabled(com.mythos.mythosScriptMod.config.DebugModule.MINING)
+                && (calcFailed || miningDebugTicks++ % 100 == 0)) {
+            miningDebug("tick player=" + (ctx.player() == null ? "null" : ctx.player().getName())
+                    + " feet=" + ctx.playerFeet() + " target=" + filter + " known=" + knownOreLocations.size()
+                    + " blacklist=" + blacklist.size() + " calcFailed=" + calcFailed + " safe=" + isSafeToCancel
+                    + " pathing=" + baritone.getPathingBehavior().isPathing() + " allowBreak=" + Baritone.settings().allowBreak.value
+                    + " legit=" + Baritone.settings().legitMine.value);
+        }
         if (desiredQuantity > 0) {
             int curr = ctx.player().inventory.mainInventory.stream()
                     .filter(stack -> filter.has(stack))
@@ -272,6 +288,12 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
         List<BlockPos> dropped = droppedItemsScan();
         List<BlockPos> locs = searchWorld(context, filter, ORE_LOCATIONS_COUNT, already, blacklist, dropped);
         locs.addAll(dropped);
+        if (com.mythos.mythosScriptMod.config.ModConfig.isDebugFlagEnabled(com.mythos.mythosScriptMod.config.DebugModule.MINING)) {
+            miningDebug("rescan filter=" + filter + " already=" + already.size() + " found=" + locs.size()
+                    + " sample=" + locs.stream().limit(5).collect(java.util.stream.Collectors.toList())
+                    + " dropped=" + dropped.size() + " blacklist=" + blacklist.size()
+                    + " explore=" + Baritone.settings().exploreForBlocks.value);
+        }
         if (locs.isEmpty() && !Baritone.settings().exploreForBlocks.value) {
             String noLocationsMessage = ShadowBaritoneI18n.trKey(
                     "shadowbaritone.process.mine.error.no_locations_known",
@@ -555,6 +577,11 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
 
     @Override
     public void mine(int quantity, BlockOptionalMetaLookup filter) {
+        miningDebug("mine request filter=" + filter + " quantity=" + quantity
+                + " allowBreak=" + Baritone.settings().allowBreak.value
+                + " allowBreakAnyway=" + Baritone.settings().allowBreakAnyway.value
+                + " legit=" + Baritone.settings().legitMine.value
+                + " explore=" + Baritone.settings().exploreForBlocks.value);
         this.filter = filter;
         if (this.filterFilter() == null) {
             this.filter = null;

@@ -285,12 +285,18 @@ public class EmbeddedNavigationHandler {
     private boolean executeBuiltinStop() {
         // Also stop any active path sequence so its step-idle retry doesn't re-fire "!goto".
         try {
-            // Only the mounted session's runners — the shared "" foreground when
-            // human is mounted, or the mounted bot's own runner. A blind
+            // Only the session that actually issued this stop — a blind
             // stopAllBackgroundRunners() was killing every bot on a "stop
             // foreground" click.
-            String mounted = com.mythos.mythosScriptMod.mcp.NexusSessions.mountedBotUsername();
-            String owner = mounted == null ? "" : mounted;
+            //
+            // Must resolve through currentTickOwner() (bound thread session
+            // first, mounted only as a fallback): a background bot's
+            // auto-follow / kill-aura calls INSTANCE.stop() on its OWN tick
+            // thread several times per second, and reading mountedBotUsername()
+            // there pointed at whichever session the user had just mounted —
+            // so the main account's patrol "!stop" kept killing the alt's
+            // freshly started sequence (the "切到小号后序列只跑一次" report).
+            String owner = com.mythos.mythosScriptMod.mcp.NexusSessions.currentTickOwner();
             com.mythos.mythosScriptMod.path.PathSequenceEventListener
                     .stopForegroundSequenceByActionForOwner(owner);
             com.mythos.mythosScriptMod.path.PathSequenceEventListener

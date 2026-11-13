@@ -47,6 +47,7 @@ import java.lang.reflect.Method;
 public final class BaritonePlayerController implements IPlayerController {
 
     private final Minecraft mc;
+    private static volatile Method syncHeldItemMethod;
 
     public BaritonePlayerController(Minecraft mc) {
         this.mc = mc;
@@ -55,10 +56,17 @@ public final class BaritonePlayerController implements IPlayerController {
     @Override
     public void syncHeldItem() {
         try {
-            Method method = ObfuscationReflectionHelper.findMethod(
-                    PlayerControllerMP.class,
-                    "func_78750_j",
-                    Void.TYPE);
+            Method method = syncHeldItemMethod;
+            if (method == null) {
+                // FML 运行时使用 SRG 名；开发环境使用 MCP 名，避免依赖各 Forge 版本不同的 helper 重载。
+                try {
+                    method = PlayerControllerMP.class.getDeclaredMethod("func_78750_j");
+                } catch (NoSuchMethodException missingSrg) {
+                    method = PlayerControllerMP.class.getDeclaredMethod("syncCurrentPlayItem");
+                }
+                method.setAccessible(true);
+                syncHeldItemMethod = method;
+            }
             method.invoke(mc.playerController);
         } catch (Exception e) {
             throw new IllegalStateException("Unable to sync held item via reflection", e);

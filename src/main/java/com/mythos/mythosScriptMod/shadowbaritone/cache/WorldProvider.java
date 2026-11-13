@@ -200,9 +200,10 @@ public class WorldProvider implements IWorldProvider {
                 mcWorld = ctx.world();
                 return Optional.empty();
             }
-            if (SystemUtils.IS_OS_WINDOWS) {
-                folderName = folderName.replace(":", "_");
-            }
+            // 服务器地址可能带端口、尾随空格、颜色码甚至路径分隔符（有些服的服名/地址里就有），
+            // 直接 resolve 会抛 InvalidPathException（Trailing char < > at index N），
+            // 每个区块包都抛一次，最后被 Nexus 的熔断器判成 packet failure 直接断线。
+            folderName = sanitizeFolderName(folderName);
             // TODO: This should probably be in "baritone/servers"
             worldDir = baritone.getDirectory().resolve(folderName);
             // Just write the readme to the baritone directory instead of each server save
@@ -211,6 +212,53 @@ public class WorldProvider implements IWorldProvider {
         }
 
         return Optional.of(new Tuple<>(worldDir, readmeDir));
+    }
+
+    /**
+     * 把服务器地址洗成能当目录名的字符串。
+     * 原版只把 ':' 换成 '_'，但实际服里见过尾随空格、颜色码、
+     * '/' '\\' '?' '*' 之类的字符，Path.resolve 会直接抛
+     * InvalidPathException，整个 Baritone 缓存初始化就炸了。
+     */
+    private static String sanitizeFolderName(String raw) {
+        if (raw == null) {
+            return "unknown_server";
+        }
+        StringBuilder sb = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c < 0x20 || c == 0x7F) {
+                continue;
+            }
+            switch (c) {
+                case ':':
+                case '/':
+                case '\\':
+                case '*':
+                case '?':
+                case '"':
+                case '<':
+                case '>':
+                case '|':
+                case '\u00a7':
+                    sb.append('_');
+                    break;
+                default:
+                    sb.append(c);
+            }
+        }
+        String name = sb.toString().replace("\u00a7", "").trim();
+        // Windows 不允许目录名以点或空格结尾
+        while (name.endsWith(".") || name.endsWith(" ")) {
+            name = name.substring(0, name.length() - 1);
+        }
+        if (name.isEmpty() || name.equals(".") || name.equals("..")) {
+            return "unknown_server";
+        }
+        if (name.length() > 120) {
+            name = name.substring(0, 120);
+        }
+        return name;
     }
 
     /**

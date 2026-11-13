@@ -101,6 +101,15 @@ public class PathingControlManager implements IPathingControlManager {
         inControlThisTick = null;
         PathingBehavior p = baritone.getPathingBehavior();
         command = executeProcesses();
+        if (com.mythos.mythosScriptMod.shadowbaritone.pathing.path.BlinkDebugLog.enabled()) {
+            com.mythos.mythosScriptMod.shadowbaritone.pathing.path.BlinkDebugLog.INSTANCE.event(
+                    "control process=" + (inControlThisTick == null ? "none" : inControlThisTick.displayName())
+                    + " previous=" + (inControlLastTick == null ? "none" : inControlLastTick.displayName())
+                    + " command=" + (command == null ? "none" : command.commandType)
+                    + " goal=" + (command == null ? "none" : command.goal)
+                    + " current=" + (p.getCurrent() == null ? "none" : System.identityHashCode(p.getCurrent()))
+                    + " calculating=" + p.getInProgress().isPresent());
+        }
         if (command != null) {
             String procName = inControlThisTick == null ? "<none>" : inControlThisTick.displayName();
             String preTickKey = procName + "|" + command.commandType + "|" + command.goal;

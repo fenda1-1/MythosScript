@@ -148,7 +148,6 @@ public class PathExecutor implements IPathExecutor, Helper {
      *         not sneaking out over lava), false otherwise
      */
     public boolean onTick() {
-        BlinkDebugLog.INSTANCE.onTick();
         if (Baritone.settings().allowBlinkPathing.value) {
             return blinkAlongPath();
         }
@@ -1170,6 +1169,15 @@ public class PathExecutor implements IPathExecutor, Helper {
             pathPosition = path.length();
             return true;
         }
+        if (BlinkDebugLog.enabled()) {
+            BlinkDebugLog.INSTANCE.event("decision_begin executor=" + System.identityHashCode(this)
+                    + " path=" + System.identityHashCode(path) + " index=" + pathPosition
+                    + " length=" + positions.size() + " next=" + positions.get(pathPosition + 1)
+                    + " player=" + player.posX + "," + player.posY + "," + player.posZ
+                    + " stuck=" + blinkStuckTicks + " offPath=" + blinkOffPathHops
+                    + " noImprove=" + blinkNoImproveHops + " noProgress=" + blinkNoProgressHops
+                    + " skipStreak=" + blinkSkipStreak + " bestDist=" + blinkNodeBestDist);
+        }
         // Baseline for the stall detector further down: every node credited in
         // this hop moves pathPosition past this value, and that - not "some leg
         // moved" - is what tells real progress from shuffling inside a pocket.
@@ -1324,11 +1332,18 @@ public class PathExecutor implements IPathExecutor, Helper {
             // cells inside one hop and still end near where it started; the
             // end-of-hop credit alone then leaves pathPosition stuck and the
             // player loops the same detour every tick.
-            while (pathPosition + 1 < positions.size()
-                    && distSqNodeToSeg(player, positions.get(pathPosition + 1),
-                            legFrom, legTo) < 1.3D) {
+            while (pathPosition + 1 < positions.size()) {
+                double segmentDistance = distSqNodeToSeg(player, positions.get(pathPosition + 1), legFrom, legTo);
+                if (BlinkDebugLog.enabled()) {
+                    BlinkDebugLog.INSTANCE.event("credit_check executor=" + System.identityHashCode(this)
+                            + " path=" + System.identityHashCode(path) + " leg=" + ri
+                            + " index=" + (pathPosition + 1) + " node=" + positions.get(pathPosition + 1)
+                            + " from=" + legFrom + " to=" + legTo + " distSq=" + segmentDistance
+                            + " threshold=1.3 accepted=" + (segmentDistance < 1.3D));
+                }
+                if (!(segmentDistance < 1.3D)) break;
                 pathPosition++;
-                BlinkDebugLog.INSTANCE.credit(pathPosition, positions.get(pathPosition), -1);
+                BlinkDebugLog.INSTANCE.credit(pathPosition, positions.get(pathPosition), segmentDistance);
             }
             if (movedDist > 1.0E-4D) {
                 moved = true;
@@ -1357,8 +1372,9 @@ public class PathExecutor implements IPathExecutor, Helper {
                 // pathPosition would only walk the plan forward on paper while
                 // the body stays put (measured: 112 ticks of that), so let
                 // PathingBehavior plan again from the real position.
-                blinkStuckTicks = 0;
                 BlinkDebugLog.INSTANCE.stallEscape(pathPosition, blinkStuckTicks);
+                if (BlinkDebugLog.enabled()) BlinkDebugLog.INSTANCE.event("failure reason=all_legs_blocked index=" + pathPosition);
+                blinkStuckTicks = 0;
                 failed = true;
             }
         } else {
@@ -1453,6 +1469,15 @@ public class PathExecutor implements IPathExecutor, Helper {
             blinkProgressX = player.posX;
             blinkProgressY = player.posY;
             blinkProgressZ = player.posZ;
+        }
+        if (BlinkDebugLog.enabled()) {
+            BlinkDebugLog.INSTANCE.event("decision_end executor=" + System.identityHashCode(this)
+                    + " path=" + System.identityHashCode(path) + " baseline=" + progressBaselinePosition
+                    + " index=" + pathPosition + " moved=" + moved + " failed=" + failed
+                    + " stuck=" + blinkStuckTicks + " offPath=" + blinkOffPathHops
+                    + " noImprove=" + blinkNoImproveHops + " noProgress=" + blinkNoProgressHops
+                    + " skipStreak=" + blinkSkipStreak + " bestDist=" + blinkNodeBestDist
+                    + " pos=" + player.posX + "," + player.posY + "," + player.posZ);
         }
         blinkHoldY = player.posY;
 

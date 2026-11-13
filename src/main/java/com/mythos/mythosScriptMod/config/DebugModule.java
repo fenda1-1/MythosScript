@@ -16,6 +16,7 @@ public enum DebugModule {
     AUTO_PICKUP("自动拾取"),
     TRIGGER_RULES("触发器"),
     BARITONE("调试Baritone"),
+    MINING("挖矿调试"),
     KILL_AURA_TELEPORT("TP攻击调试"),
     KILL_AURA_ORBIT("杀戮绕圈摘要"),
     KILL_AURA_ORBIT_TRACE("杀戮绕圈深度跟踪");

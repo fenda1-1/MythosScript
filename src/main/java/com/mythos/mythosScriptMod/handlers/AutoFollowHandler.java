@@ -672,7 +672,7 @@ public class AutoFollowHandler {
             rt().currentReturnPointIndex = selectInitialReturnPointIndex();
         }
 
-        EmbeddedNavigationHandler.INSTANCE.stop();
+        EmbeddedNavigationHandler.INSTANCE.cancelPathingOnly();
         startMoveToCurrentReturnPoint();
 
         if (showMessage && mc.player != null) {
@@ -797,7 +797,7 @@ public class AutoFollowHandler {
                     rt().isMovingToPoint = false;
                     rt().returningToCenterFromOutOfBounds = false;
                     rt().escapeDestination = null;
-                    EmbeddedNavigationHandler.INSTANCE.stop();
+                    EmbeddedNavigationHandler.INSTANCE.cancelPathingOnly();
                     rt().huntTargetEntity = null;
                     rt().lastHuntTargetEntityId = Integer.MIN_VALUE;
                     rt().lastHuntTargetPos = null;
@@ -811,7 +811,7 @@ public class AutoFollowHandler {
                 if (arrived) {
                     rt().isMovingToPoint = false;
                     rt().returningToCenterFromOutOfBounds = false;
-                    EmbeddedNavigationHandler.INSTANCE.stop();
+                    EmbeddedNavigationHandler.INSTANCE.cancelPathingOnly();
                     rt().huntTargetEntity = null;
                     rt().lastHuntTargetEntityId = Integer.MIN_VALUE;
                     rt().lastHuntTargetPos = null;
@@ -838,7 +838,7 @@ public class AutoFollowHandler {
                 if (distToCenter > rt().activeRule.maxRecoveryDistance) {
                     if (!rt().isSuspendedDueToDistance) {
                         rt().isSuspendedDueToDistance = true;
-                        EmbeddedNavigationHandler.INSTANCE.stop();
+                        EmbeddedNavigationHandler.INSTANCE.cancelPathingOnly();
                         player.sendMessage(
                                 new TextComponentString(TextFormatting.AQUA + "[自动追怪] " + TextFormatting.YELLOW
                                         + "距离当前回归点过远，逻辑已暂停。进入 "
@@ -901,7 +901,7 @@ public class AutoFollowHandler {
                     rt().isMovingToPoint = false;
                     rt().returningToCenterFromOutOfBounds = false;
                     rt().centerReturnCommandIssued = false;
-                    EmbeddedNavigationHandler.INSTANCE.stop();
+                    EmbeddedNavigationHandler.INSTANCE.cancelPathingOnly();
 
                     boolean shouldRunSequence = rt().activeRule.runSequenceWhenOutOfRecoveryRange
                             && rt().activeRule.outOfRangeSequenceName != null
@@ -942,7 +942,7 @@ public class AutoFollowHandler {
                 } else {
                     rt().outOfRecoveryRangeSequenceTriggered = false;
                     rt().returningToCenterFromOutOfBounds = true;
-                    EmbeddedNavigationHandler.INSTANCE.stop();
+                    EmbeddedNavigationHandler.INSTANCE.cancelPathingOnly();
                     startMoveToCurrentReturnPoint();
                     long now = System.currentTimeMillis();
                     if (now - rt().lastOutOfBoundsNotifyMs >= OUT_OF_BOUNDS_NOTIFY_COOLDOWN_MS) {
@@ -1005,7 +1005,7 @@ public class AutoFollowHandler {
                 : distanceSq <= keepDistSq;
         if (withinDesiredDistance) {
             if (!rt().huntMovementStopped) {
-                EmbeddedNavigationHandler.INSTANCE.stop();
+                EmbeddedNavigationHandler.INSTANCE.cancelPathingOnly();
                 rt().huntMovementStopped = true;
             }
             return;
@@ -1042,7 +1042,7 @@ public class AutoFollowHandler {
                 EmbeddedNavigationHandler.INSTANCE.startGoto(destination.getX() + 0.5D, destination.getY(),
                         destination.getZ() + 0.5D);
             } else {
-                EmbeddedNavigationHandler.INSTANCE.stop();
+                EmbeddedNavigationHandler.INSTANCE.cancelPathingOnly();
                 rt().huntMovementStopped = true;
             }
             rt().lastHuntGotoTick = nowTick;
@@ -1224,7 +1224,7 @@ public class AutoFollowHandler {
         Point returnPoint = getCurrentReturnPoint();
 
         if (rt().patrolWaitingAtPoint) {
-            EmbeddedNavigationHandler.INSTANCE.stop();
+            EmbeddedNavigationHandler.INSTANCE.cancelPathingOnly();
             int stayMillis = Math.max(1, rt().activeRule.returnStayMillis);
             if (System.currentTimeMillis() - rt().patrolWaitStartMs >= stayMillis) {
                 if (rt().activeRule.returnPoints != null && rt().activeRule.returnPoints.size() > 1) {
@@ -1258,7 +1258,7 @@ public class AutoFollowHandler {
         }
 
         if (rt().patrolWaitingAtPoint) {
-            EmbeddedNavigationHandler.INSTANCE.stop();
+            EmbeddedNavigationHandler.INSTANCE.cancelPathingOnly();
             int stayMillis = Math.max(1, rt().activeRule.returnStayMillis);
             if (System.currentTimeMillis() - rt().patrolWaitStartMs >= stayMillis) {
                 rt().patrolWaitingAtPoint = false;
@@ -1868,7 +1868,7 @@ public class AutoFollowHandler {
             this.rt().escapeDestination = avoidancePoint;
             this.rt().isMovingToPoint = true;
             rt().returningToCenterFromOutOfBounds = false;
-            EmbeddedNavigationHandler.INSTANCE.stop();
+            EmbeddedNavigationHandler.INSTANCE.cancelPathingOnly();
             ModUtils.DelayScheduler.instance.schedule(() -> {
                 EmbeddedNavigationHandler.INSTANCE.startGotoXZ(avoidancePoint.x, avoidancePoint.z);
             }, COMMAND_DELAY_TICKS);
@@ -2013,7 +2013,7 @@ public class AutoFollowHandler {
 
         this.rt().escapeDestination = avoidancePoint;
         this.rt().isMovingToPoint = true;
-        EmbeddedNavigationHandler.INSTANCE.stop();
+        EmbeddedNavigationHandler.INSTANCE.cancelPathingOnly();
         ModUtils.DelayScheduler.instance.schedule(() -> {
             EmbeddedNavigationHandler.INSTANCE.startGotoXZ(avoidancePoint.x, avoidancePoint.z);
         }, COMMAND_DELAY_TICKS);
@@ -2077,7 +2077,7 @@ public class AutoFollowHandler {
 
         this.rt().isMovingToPoint = true;
         rt().returningToCenterFromOutOfBounds = false;
-        EmbeddedNavigationHandler.INSTANCE.stop();
+        EmbeddedNavigationHandler.INSTANCE.cancelPathingOnly();
         ModUtils.DelayScheduler.instance.schedule(() -> {
             EmbeddedNavigationHandler.INSTANCE.startGotoXZ(this.rt().escapeDestination.x, this.rt().escapeDestination.z);
         }, COMMAND_DELAY_TICKS);

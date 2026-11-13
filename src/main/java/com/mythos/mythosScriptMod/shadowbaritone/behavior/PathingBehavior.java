@@ -122,6 +122,7 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior,
 
     @Override
     public void onTick(TickEvent event) {
+        com.mythos.mythosScriptMod.shadowbaritone.pathing.path.BlinkDebugLog.INSTANCE.onTick();
         dispatchEvents();
         // A session baritone can be ticked IN while its player reference is
         // mid-respawn (non-null session field but the entity isn't fully
@@ -286,6 +287,14 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior,
             }
             safeToCancel = current.onTick();
             if (current.failed() || current.finished()) {
+                if (com.mythos.mythosScriptMod.shadowbaritone.pathing.path.BlinkDebugLog.enabled()) {
+                    com.mythos.mythosScriptMod.shadowbaritone.pathing.path.BlinkDebugLog.INSTANCE.event(
+                            "path_end executor=" + System.identityHashCode(current) + " path="
+                            + System.identityHashCode(current.getPath()) + " failed=" + current.failed()
+                            + " finished=" + current.finished() + " goal=" + goal + " feet=" + ctx.playerFeet()
+                            + " dest=" + current.getPath().getDest() + " next="
+                            + (next == null ? "none" : System.identityHashCode(next)));
+                }
                 FlightDirectPath completedFlightPath = current.getPath() instanceof FlightDirectPath
                         ? (FlightDirectPath) current.getPath() : null;
                 boolean currentPathWasFlight = completedFlightPath != null;
@@ -499,6 +508,12 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior,
     public void secretInternalSetGoal(Goal goal) {
         Goal normalized = GoalTargetNormalizer.normalize(baritone, goal);
         if (normalized == null || !Objects.equals(this.goal, normalized)) {
+            if (com.mythos.mythosScriptMod.shadowbaritone.pathing.path.BlinkDebugLog.enabled()) {
+                com.mythos.mythosScriptMod.shadowbaritone.pathing.path.BlinkDebugLog.INSTANCE.event(
+                        "goal_change old=" + this.goal + " requested=" + goal + " normalized=" + normalized
+                        + " current=" + (current == null ? "none" : System.identityHashCode(current))
+                        + " next=" + (next == null ? "none" : System.identityHashCode(next)));
+            }
             parkourGoalWasUnloaded = false;
             synchronized (pathCalcLock) {
                 if (inProgress != null) {
@@ -1358,6 +1373,12 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior,
         BetterBlockPos requestedStart = new BetterBlockPos(start);
         Goal requestedGoal = goal;
         long generation = ++pathCalculationGeneration;
+        if (com.mythos.mythosScriptMod.shadowbaritone.pathing.path.BlinkDebugLog.enabled()) {
+            com.mythos.mythosScriptMod.shadowbaritone.pathing.path.BlinkDebugLog.INSTANCE.event(
+                    "calc_start generation=" + generation + " start=" + start + " goal=" + requestedGoal
+                    + " current=" + (current == null ? "none" : System.identityHashCode(current))
+                    + " talk=" + talkAboutIt + " replanCount=" + pathReplanTriggerCount);
+        }
         AbstractNodeCostSearch pathfinder;
         try {
             pathfinder = createPathfinder(start, requestedGoal,
@@ -1405,6 +1426,14 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior,
                 }
                 Optional<PathExecutor> executor = calcResult.getPath()
                         .map(p -> new PathExecutor(PathingBehavior.this, p));
+                if (com.mythos.mythosScriptMod.shadowbaritone.pathing.path.BlinkDebugLog.enabled()) {
+                    com.mythos.mythosScriptMod.shadowbaritone.pathing.path.BlinkDebugLog.INSTANCE.event(
+                            "calc_result generation=" + generation + " type=" + calcResult.getType()
+                            + " requestedStart=" + requestedStart + " goal=" + requestedGoal
+                            + " current=" + (current == null ? "none" : System.identityHashCode(current))
+                            + " executor=" + (executor.isPresent() ? System.identityHashCode(executor.get()) : "none")
+                            + " positions=" + (executor.isPresent() ? executor.get().getPath().positions() : "none"));
+                }
                 if (context.parkourMode && executor.isPresent()) {
                     com.mythos.mythosScriptMod.shadowbaritone.pathing.movement.parkour.ParkourDebugLog.INSTANCE
                             .event("planned_route complete=" + goal.isInGoal(executor.get().getPath().getDest())

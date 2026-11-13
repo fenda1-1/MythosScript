@@ -6724,6 +6724,18 @@ public class PathSequenceEventListener {
         KillAuraHandler.AreaHuntTickResult result = KillAuraHandler.INSTANCE.tickAreaHunt(player,
                 buildKillAuraAreaHuntOptions());
         EntityLivingBase activeTarget = result.getTarget();
+
+        // 先结算上一个 tick 记着的目标，再切新目标。目标死亡的那一 tick findTargets 会把它
+        // 过滤掉（buildTargetCandidate 里 isDead / health<=0 直接 return null），所以
+        // result.getTarget() 已经是 null；旧顺序会先把 huntTargetEntity 清成 null，
+        // 导致 recordHuntTargetKill 永远执行不到、白名单击杀进度卡在 0、杀完不走。
+        if (activeTarget != huntTargetEntity
+                && huntTargetEntity instanceof EntityLivingBase
+                && isHuntTargetKilled((EntityLivingBase) huntTargetEntity)) {
+            recordHuntTargetKill((EntityLivingBase) huntTargetEntity);
+            huntTargetEntity = null;
+        }
+
         if (activeTarget != null) {
             huntHasSeenWhitelistTarget = true;
         }

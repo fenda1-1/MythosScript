@@ -1188,6 +1188,7 @@ final class ModernDebugLogView implements ModernSettingsTab {
         switch (module) {
         case PATH_SEQUENCE:
         case BARITONE:
+        case MINING:
         case KILL_AURA_TELEPORT:
         case KILL_AURA_ORBIT:
         case KILL_AURA_ORBIT_TRACE:
@@ -1210,7 +1211,7 @@ final class ModernDebugLogView implements ModernSettingsTab {
     private DebugModule[] groupModules(Group group) {
         switch (group) {
         case RUNTIME:
-            return new DebugModule[] { DebugModule.PATH_SEQUENCE, DebugModule.BARITONE,
+            return new DebugModule[] { DebugModule.PATH_SEQUENCE, DebugModule.BARITONE, DebugModule.MINING,
                     DebugModule.TRIGGER_RULES, DebugModule.EVACUATION, DebugModule.KILL_AURA_TELEPORT,
                     DebugModule.KILL_AURA_ORBIT,
                     DebugModule.KILL_AURA_ORBIT_TRACE };
