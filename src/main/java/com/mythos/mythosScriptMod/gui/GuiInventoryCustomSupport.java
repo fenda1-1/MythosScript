@@ -2147,11 +2147,27 @@ abstract class GuiInventoryCustomSupport extends GuiInventoryBase {
         items.add(buildSequenceDestinationMenu("gui.modern.inv.u013", sequence, false));
         items.add(buildSequenceDestinationMenu("gui.modern.inv.u014", sequence, true));
         items.add(buildSequenceJumpExecutionMenu(sequence));
+        items.add(menuItem("gui.modern.inv.u087", () -> {
+            exportSingleSequence(sequence);
+            closeContextMenu();
+        }));
         items.add(menuItem("gui.modern.inv.u078", () -> {
             closeContextMenu();
             openModernPathSequenceEditor(sequence.getName(), sequence.isCustom());
         }));
         return items;
+    }
+
+    protected static void exportSingleSequence(PathSequence sequence) {
+        if (sequence == null) {
+            return;
+        }
+        Path exportFile = PathSequenceManager.exportCustomSequences(Collections.singletonList(sequence.getName()));
+        if (exportFile != null) {
+            showOverlayMessage(I18n.format("gui.modern.inv.fmt.exported", exportFile.toAbsolutePath().toString()));
+        } else {
+            showOverlayMessage("gui.modern.inv.u073");
+        }
     }
 
     protected static ContextMenuItem buildSequenceJumpExecutionMenu(PathSequence sequence) {

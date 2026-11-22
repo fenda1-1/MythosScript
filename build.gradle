@@ -186,6 +186,15 @@ jar {
     // Java 8 Forge scans embedded classes, including multi-release module descriptors.
     exclude 'module-info.class', 'META-INF/versions/**'
 
+    // 不要打包 TwelveMonkeys 的 ImageInputStreamSpi 服务声明。
+    // 一旦注册进 IIORegistry，它就是全进程的默认输入流实现：Forge 的 SplashProgress
+    // 读 minecraft.jar 里的 mojang.png 时会走 BufferedChannelImageInputStream（内部用
+    // Channels.newChannel + MemoryCache），把签名 jar 的条目读成
+    // SecurityException: SHA-256 digest error for assets/minecraft/textures/gui/title/mojang.png，
+    // 随后 IllegalStateException: Splash thread 让游戏一启动就崩。
+    // WebP 读取不依赖它（TextureManagerHelper 里显式 registerWebpReaderSpi + 直接实例化 SPI 兜底）。
+    exclude 'META-INF/services/javax.imageio.spi.ImageInputStreamSpi'
+
     // zstd-jni bundles native binaries for every OS/CPU, and the Brotli runtime
     // has a Windows ARM variant as well. Keep only the 64-bit Windows binaries.
     exclude 'darwin/**', 'freebsd/**', 'linux/**'

@@ -33,6 +33,9 @@ import com.mythos.mythosScriptMod.otherfeatures.handler.movement.SpeedHandler;
 import com.mythos.mythosScriptMod.otherfeatures.handler.world.WorldFeatureManager;
 import com.mythos.mythosScriptMod.path.PathSequenceEventListener;
 import com.mythos.mythosScriptMod.path.PathSequenceManager;
+import com.mythos.mythosScriptMod.shadowbaritone.api.BaritoneAPI;
+import com.mythos.mythosScriptMod.shadowbaritone.api.Settings;
+import com.mythos.mythosScriptMod.shadowbaritone.api.utils.SettingsUtil;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.I18n;
 import net.minecraft.client.gui.EmbeddedGuiScreenInputBridge;
@@ -57,6 +60,16 @@ import java.util.stream.Collectors;
 public class KeybindManager {
 
     public static final int DEFAULT_COMMAND_PALETTE_KEY = Keyboard.KEY_F1;
+
+    /** 配置文件里手改/损坏出来的越界键码（例如 -97）会让 Keyboard.getKeyName 直接数组越界。 */
+    public static boolean isValidKeyCode(int keyCode) {
+        return keyCode >= 0 && keyCode < Keyboard.KEYBOARD_SIZE;
+    }
+
+    /** 安全版 Keyboard.getKeyName：非法键码返回 null，调用方沿用原来的 "?" 兜底。 */
+    public static String keyNameOf(int keyCode) {
+        return isValidKeyCode(keyCode) ? Keyboard.getKeyName(keyCode) : null;
+    }
 
     private static class KeybindConfig {
         Map<String, Keybind> actions = new HashMap<>();
@@ -110,7 +123,7 @@ public class KeybindManager {
             this.keyCode = keyCode;
             this.modifiers = modifiers != null ? new HashSet<>(modifiers) : new HashSet<>();
             this.parameter = null;
-            if (keyCode != Keyboard.KEY_NONE) {
+            if (keyCode != Keyboard.KEY_NONE && isValidKeyCode(keyCode)) {
                 this.combinations.add(new KeyCombination(keyCode, this.modifiers));
             }
         }
@@ -149,7 +162,8 @@ public class KeybindManager {
             }
             if (values != null) {
                 for (KeyCombination value : values) {
-                    if (value != null && value.getKeyCode() != Keyboard.KEY_NONE && !combinations.contains(value)) {
+                    if (value != null && value.getKeyCode() != Keyboard.KEY_NONE && isValidKeyCode(value.getKeyCode())
+                            && !combinations.contains(value)) {
                         combinations.add(new KeyCombination(value.getKeyCode(), value.getModifiers()));
                     }
                 }
@@ -158,7 +172,7 @@ public class KeybindManager {
         }
 
         public boolean addCombination(int keyCode, Set<Integer> modifiers) {
-            if (keyCode == Keyboard.KEY_NONE) {
+            if (keyCode == Keyboard.KEY_NONE || !isValidKeyCode(keyCode)) {
                 return false;
             }
             normalizeCombinations();
@@ -218,7 +232,10 @@ public class KeybindManager {
             if (combinations == null) {
                 combinations = new ArrayList<>();
             }
-            combinations.removeIf(value -> value == null || value.getKeyCode() == Keyboard.KEY_NONE);
+            combinations.removeIf(value -> value == null || !isValidKeyCode(value.getKeyCode()));
+            if (!isValidKeyCode(keyCode)) {
+                keyCode = Keyboard.KEY_NONE;
+            }
             if (combinations.isEmpty() && keyCode != Keyboard.KEY_NONE) {
                 combinations.add(new KeyCombination(keyCode, modifiers));
             }
@@ -268,8 +285,9 @@ public class KeybindManager {
                     })
                     .distinct()
                     .collect(Collectors.joining(" + "));
-                String keyName = Keyboard.getKeyName(combination.keyCode);
-                values.add(mods.isEmpty() ? "[" + keyName + "]" : "[" + mods + " + " + keyName + "]");
+                String keyName = keyNameOf(combination.keyCode);
+                String display = keyName == null || keyName.trim().isEmpty() ? "?" : keyName;
+                values.add(mods.isEmpty() ? "[" + display + "]" : "[" + mods + " + " + display + "]");
             }
             return String.join(" / ", values);
         }
@@ -469,6 +487,9 @@ public class KeybindManager {
                 break;
             case TOGGLE_FLY:
                 FlyHandler.INSTANCE.toggleEnabled();
+                break;
+            case TOGGLE_BARITONE_BLINK:
+                toggleBaritoneBlinkPathing(mc);
                 break;
             case TOGGLE_VISUAL_PATH_PICKER:
                 com.mythos.mythosScriptMod.gui.modern.rules.AutoFollowAreaPicker.toggleNavigation();
@@ -701,6 +722,24 @@ public class KeybindManager {
         mc.player.sendMessage(new TextComponentString(I18n.format("msg.keybind.common_toggle_status",
                 action.getDisplayName(),
                 targetEnabled ? I18n.format("gui.common.enabled") : I18n.format("gui.common.disabled"))));
+    }
+
+    private static void toggleBaritoneBlinkPathing(Minecraft mc) {
+        Settings settings = BaritoneAPI.getSettings();
+        if (settings == null) {
+            return;
+        }
+        boolean enabled = !settings.allowBlinkPathing.value;
+        settings.allowBlinkPathing.value = enabled;
+        if (enabled) {
+            settings.allowFlightPathing.value = false;
+        }
+        SettingsUtil.save(settings);
+        if (mc != null && mc.player != null) {
+            mc.player.sendMessage(new TextComponentString(I18n.format("msg.keybind.common_toggle_status",
+                    I18n.format("keybind.action.toggle_baritone_blink.name"),
+                    enabled ? I18n.format("gui.common.enabled") : I18n.format("gui.common.disabled"))));
+        }
     }
 
     private static void sendMissingManagedFeatureMessage(Minecraft mc, String featureId) {

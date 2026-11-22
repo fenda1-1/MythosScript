@@ -55,6 +55,8 @@ public enum BindableAction {
     TOGGLE_AUTO_EAT("keybind.action.toggle_auto_eat.name", "keybind.action.toggle_auto_eat.desc"),
     TOGGLE_AUTO_FISHING("keybind.action.toggle_auto_fishing.name", "keybind.action.toggle_auto_fishing.desc"),
     TOGGLE_FLY("keybind.action.toggle_fly.name", "keybind.action.toggle_fly.desc"),
+    TOGGLE_BARITONE_BLINK("keybind.action.toggle_baritone_blink.name",
+            "keybind.action.toggle_baritone_blink.desc"),
     TOGGLE_VISUAL_PATH_PICKER("keybind.action.toggle_visual_path_picker.name", "keybind.action.toggle_visual_path_picker.desc"),
     TOGGLE_KILL_AURA("keybind.action.toggle_kill_aura.name", "keybind.action.toggle_kill_aura.desc"),
     TOGGLE_AUTO_FOLLOW("keybind.action.toggle_auto_follow.name", "keybind.action.toggle_auto_follow.desc"),

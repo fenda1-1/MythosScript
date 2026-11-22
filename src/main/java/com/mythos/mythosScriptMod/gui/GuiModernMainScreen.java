@@ -8161,7 +8161,7 @@ public class GuiModernMainScreen extends GuiScreen
         if (modifiers.contains(Keyboard.KEY_LMENU) || modifiers.contains(Keyboard.KEY_RMENU)) {
             parts.add("Alt");
         }
-        String keyName = Keyboard.getKeyName(combination.getKeyCode());
+        String keyName = KeybindManager.keyNameOf(combination.getKeyCode());
         parts.add(keyName == null || keyName.trim().isEmpty() ? "?" : keyName);
         return "【" + String.join("+", parts) + "】";
     }

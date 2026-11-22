@@ -611,7 +611,7 @@ public final class KeybindWorkbenchTab implements ModernSettingsTab {
         if (hasModifier(modifiers, Keyboard.KEY_LCONTROL, Keyboard.KEY_RCONTROL)) labels.add("Ctrl");
         if (hasModifier(modifiers, Keyboard.KEY_LSHIFT, Keyboard.KEY_RSHIFT)) labels.add("Shift");
         if (hasModifier(modifiers, Keyboard.KEY_LMENU, Keyboard.KEY_RMENU)) labels.add("Alt");
-        String keyName = Keyboard.getKeyName(combination.getKeyCode());
+        String keyName = KeybindManager.keyNameOf(combination.getKeyCode());
         labels.add(keyName == null || keyName.trim().isEmpty() ? "?" : keyName);
         return "[" + String.join(" + ", labels) + "]";
     }
@@ -855,7 +855,7 @@ public final class KeybindWorkbenchTab implements ModernSettingsTab {
                 commitRecording();
                 return true;
             }
-            if (keyCode == Keyboard.KEY_NONE || isModifierKey(keyCode)) {
+            if (keyCode == Keyboard.KEY_NONE || !KeybindManager.isValidKeyCode(keyCode) || isModifierKey(keyCode)) {
                 return true;
             }
             RowEntry target = this.recordingRow;
@@ -1397,7 +1397,7 @@ public final class KeybindWorkbenchTab implements ModernSettingsTab {
         if (hasModifier(keybind, Keyboard.KEY_LMENU, Keyboard.KEY_RMENU)) {
             labels.add("Alt");
         }
-        String keyName = Keyboard.getKeyName(keybind.getKeyCode());
+        String keyName = KeybindManager.keyNameOf(keybind.getKeyCode());
         labels.add(keyName == null || keyName.trim().isEmpty() ? "?" : keyName);
         return labels;
     }

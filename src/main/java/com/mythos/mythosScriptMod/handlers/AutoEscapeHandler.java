@@ -242,6 +242,37 @@ public class AutoEscapeHandler {
                 + (enabled ? TextFormatting.GREEN + "总开关已开启。" : TextFormatting.RED + "总开关已关闭。"));
     }
 
+    /**
+     * 按名字开关单条自动逃离规则；名字为空时回落到总开关。
+     *
+     * @return true 表示确实改到了东西（总开关或找到的规则）
+     */
+    public static synchronized boolean setRuleEnabled(String ruleName, boolean enabled) {
+        String name = ruleName == null ? "" : ruleName.trim();
+        if (name.isEmpty()) {
+            setMasterEnabled(enabled);
+            return true;
+        }
+        for (AutoEscapeRule rule : cfg().rules) {
+            if (rule == null || rule.name == null) {
+                continue;
+            }
+            if (!rule.name.trim().equalsIgnoreCase(name)) {
+                continue;
+            }
+            rule.enabled = enabled;
+            rule.resetRuntimeState();
+            saveConfig();
+            notifyPlayer(TextFormatting.AQUA + "[自动逃离] "
+                    + (enabled ? TextFormatting.GREEN + "规则已开启: " : TextFormatting.RED + "规则已关闭: ")
+                    + TextFormatting.WHITE + rule.name);
+            return true;
+        }
+        notifyPlayer(TextFormatting.AQUA + "[自动逃离] " + TextFormatting.RED
+                + "找不到规则: " + TextFormatting.WHITE + name);
+        return false;
+    }
+
     public static synchronized void replaceCategoryOrder(List<String> orderedCategories) {
         ensureCategoriesSynced();
         LinkedHashSet<String> normalized = new LinkedHashSet<>();

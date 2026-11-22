@@ -229,6 +229,11 @@ public final class ModernActionEditorSchema {
                 choice(result, "gui.modern.path.schema.u152", "presetName", "gui.modern.path.schema.kill_aura_preset",
                         "gui.modern.path.schema.kill_aura_preset_hint", "");
             }
+            if ("toggle_auto_escape".equals(t)) {
+                text(result, "gui.modern.path.schema.u152", "ruleName",
+                        "gui.modern.path.schema.auto_escape_rule",
+                        "gui.modern.path.schema.auto_escape_rule_hint", "");
+            }
             toggle(result, "gui.modern.path.schema.u152", "enabled", "gui.modern.path.schema.u137", "", "true");
         } else if ("takeallitems".equals(t) || "take_all_items_safe".equals(t)) {
             toggle(result, "gui.modern.path.schema.u153", "shiftQuickMove", "gui.modern.path.schema.u154", "gui.modern.path.schema.u155", "true");

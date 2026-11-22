@@ -34,6 +34,16 @@ public final class BlinkPathingConfig {
          * there collapses toward 0. Ignored at the destination node.
          */
         public double collisionMargin = 2.0D;
+        /**
+         * 防踢下压。瞬移会把角色一直钉在空中，服务端看到 Y 长时间不变又没有垂直
+         * 位移，就按飞行判了。开启后每隔 antiKickIntervalTicks 让角色真的往下落两刻，
+         * 再回钉，服务端看到的就是「跳一下、落一下」。
+         */
+        public boolean antiKick = true;
+        /** 两次下压之间隔多少刻。 */
+        public int antiKickIntervalTicks = 16;
+        /** 下压的下落速度，格/刻。 */
+        public double antiKickDistance = 0.04D;
     }
 
     /** 当前线程所属会话的配置；bot 线程取自己的，客户端线程取挂载中的会话。 */
@@ -95,6 +105,15 @@ public final class BlinkPathingConfig {
             if (json.has("collisionMargin")) {
                 cfg().collisionMargin = json.get("collisionMargin").getAsDouble();
             }
+            if (json.has("antiKick")) {
+                cfg().antiKick = json.get("antiKick").getAsBoolean();
+            }
+            if (json.has("antiKickIntervalTicks")) {
+                cfg().antiKickIntervalTicks = json.get("antiKickIntervalTicks").getAsInt();
+            }
+            if (json.has("antiKickDistance")) {
+                cfg().antiKickDistance = json.get("antiKickDistance").getAsDouble();
+            }
             normalize();
         } catch (Exception e) {
             mythosScriptMod.LOGGER.error("加载瞬移寻路配置失败", e);
@@ -115,6 +134,9 @@ public final class BlinkPathingConfig {
             json.addProperty("tickInterval", cfg().tickInterval);
             json.addProperty("routeHeightRange", cfg().routeHeightRange);
             json.addProperty("collisionMargin", cfg().collisionMargin);
+            json.addProperty("antiKick", cfg().antiKick);
+            json.addProperty("antiKickIntervalTicks", cfg().antiKickIntervalTicks);
+            json.addProperty("antiKickDistance", cfg().antiKickDistance);
             try (FileWriter writer = new FileWriter(file)) {
                 writer.write(json.toString());
             }
@@ -130,6 +152,9 @@ public final class BlinkPathingConfig {
         cfg().tickInterval = 1;
         cfg().routeHeightRange = 10;
         cfg().collisionMargin = 0.0D;
+        cfg().antiKick = true;
+        cfg().antiKickIntervalTicks = 16;
+        cfg().antiKickDistance = 0.04D;
     }
 
     public static void normalize() {
@@ -139,6 +164,8 @@ public final class BlinkPathingConfig {
         cfg().tickInterval = Math.max(1, Math.min(20, cfg().tickInterval));
         cfg().routeHeightRange = Math.max(1, Math.min(100, cfg().routeHeightRange));
         cfg().collisionMargin = clamp(cfg().collisionMargin, 0.0D, 10.0D);
+        cfg().antiKickIntervalTicks = Math.max(4, Math.min(80, cfg().antiKickIntervalTicks));
+        cfg().antiKickDistance = clamp(cfg().antiKickDistance, 0.01D, 0.20D);
     }
 
 

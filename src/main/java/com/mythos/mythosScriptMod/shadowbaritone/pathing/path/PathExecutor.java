@@ -117,6 +117,9 @@ public class PathExecutor implements IPathExecutor, Helper {
 
     private boolean sprintNextTick;
     private int blinkTicksUntilStep;
+    /** 防踢下压的计时：距上次下压的刻数，以及这次下压还剩几刻真下落。 */
+    private int blinkAntiKickTicks;
+    private int blinkAntiKickFallTicks;
     private boolean restartRequested;
     private boolean replanAtSafeBoundary;
     private final Map<String, Long> diagnosticTimes = new HashMap<>();
@@ -1353,7 +1356,20 @@ public class PathExecutor implements IPathExecutor, Helper {
                     // fence top when the drop leg stalls) still get tried
         }
         if (!moved) {
-            moved = blinkEscapeNudge(player, route);
+            // A nudge is a collision escape, not headway. Accepting any nudge as
+            // `moved` cleared blinkStuckTicks every tick, so a route whose legs
+            // were all blocked never reached the stall escape below and the
+            // player just vibrated 0.4 blocks back and forth while
+            // PathingBehavior replanned onto the same blocked legs (measured:
+            // 747.5/57/328.4-328.8, pathPosition frozen at 273, zero credits,
+            // one replan every 5 ticks, forever). Only count it when it really
+            // closes on the next node; a sideways slide that gains distance is
+            // also what the fence-top/hover cases need.
+            boolean hasNextNode = pathPosition + 1 < positions.size();
+            double nudgeDistBefore = hasNextNode ? distSqToNode(player, positions.get(pathPosition + 1)) : -1.0D;
+            boolean nudged = blinkEscapeNudge(player, route);
+            double nudgeDistAfter = hasNextNode ? distSqToNode(player, positions.get(pathPosition + 1)) : -1.0D;
+            moved = nudged && hasNextNode && nudgeDistAfter < nudgeDistBefore - 1.0E-2D;
         }
         if (ParkourDebugLog.enabled()) {
             ParkourDebugLog.INSTANCE.event(String.format(java.util.Locale.ROOT,
@@ -1539,6 +1555,26 @@ public class PathExecutor implements IPathExecutor, Helper {
         }
         player.motionY = 0.0D;
         player.fallDistance = 0.0F;
+        // 防踢下压：瞬移把角色钉在一个高度上，服务端看到 Y 几百刻不变、又没有垂直
+        // 位移，就当成飞行踢了。这里每隔 antiKickIntervalTicks 真让角色下落两刻，
+        // 下一拍再被下面的回钉接住，服务端看到的就是「跳一下、落一下」。
+        if (BlinkPathingConfig.cfg().antiKick) {
+            int interval = Math.max(1, BlinkPathingConfig.cfg().antiKickIntervalTicks);
+            if (++blinkAntiKickTicks % interval == 0) {
+                blinkAntiKickFallTicks = 2;
+            }
+            if (blinkAntiKickFallTicks > 0) {
+                blinkAntiKickFallTicks--;
+                player.motionY = -Math.max(0.08D, BlinkPathingConfig.cfg().antiKickDistance * 2.0D);
+                player.fallDistance = 0.0F;
+                player.velocityChanged = true;
+                if (player.connection != null) {
+                    player.connection.sendPacket(new CPacketPlayer.Position(
+                            player.posX, player.posY, player.posZ, false));
+                }
+                return;
+            }
+        }
         // Only undo gravity. A real descent updates blinkHoldY downward, so
         // pinning upward here would yank the player back to the ledge.
         if (player.posY < blinkHoldY - 1.0E-3D && player.posY > blinkHoldY - 1.0D
@@ -1717,8 +1753,13 @@ public class PathExecutor implements IPathExecutor, Helper {
         Vec3d target = route.size() > 1 ? route.get(1) : null;
         double tx = target == null ? 0.0D : target.x - player.posX;
         double tz = target == null ? 0.0D : target.z - player.posZ;
+        // No reverse direction: stepping away from the route point only to be
+        // stepped forward again next tick is the 0.4-block back-and-forth the
+        // player used to vibrate on under a ceiling (measured: 328.4 -> 328.8
+        // -> 328.4 with the next node never any closer). Escapes may slide
+        // sideways or forward, never backwards.
         double[][] tries = {
-                { tx, 0, tz }, { tz, 0, -tx }, { -tz, 0, tx }, { -tx, 0, -tz },
+                { tx, 0, tz }, { tz, 0, -tx }, { -tz, 0, tx },
                 { 1, 0, 0 }, { -1, 0, 0 }, { 0, 0, 1 }, { 0, 0, -1 },
                 { 0, -1, 0 }, { 0, 1, 0 } };
         for (double[] d : tries) {

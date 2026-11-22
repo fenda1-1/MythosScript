@@ -499,6 +499,48 @@ public class CustomGuiNewChat extends GuiNewChat {
         }
     }
 
+    /**
+     * Snapshot of the logical chat lines, newest first.
+     *
+     * Mythos-Nexus needs this: the client owns ONE chat window, so 多开切会话时
+     * 必须把窗口内容存回上一个号、再把下一个号自己的内容放回来。只存
+     * getFormattedText() 的字符串不够——重放会丢 id 和 updateCounter。
+     */
+    public List<ITextComponent> exportChatLines() {
+        List<ITextComponent> out = new java.util.ArrayList<>(this.chatLines.size());
+        for (ChatLine line : this.chatLines) {
+            if (line != null && line.getChatComponent() != null) {
+                out.add(line.getChatComponent());
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Replace the whole chat window with the given lines (newest first).
+     *
+     * Deliberately bypasses the blacklist / anti-spam / timestamp / chat-event
+     * pipeline: this is a window RESTORE, not a freshly received message, and
+     * running it through printChatMessageWithOptionalDeletion would re-trigger
+     * every script listening for chat (and stamp old lines with the new time).
+     */
+    public void replayChatLines(List<ITextComponent> newestFirst) {
+        this.clearChatMessages(false);
+        if (newestFirst == null || newestFirst.isEmpty()) {
+            this.resetScroll();
+            return;
+        }
+        int counter = this.mc.ingameGUI == null ? 0 : this.mc.ingameGUI.getUpdateCounter();
+        // setChatLine PREPENDS, so feed the oldest line first.
+        for (int i = newestFirst.size() - 1; i >= 0; --i) {
+            ITextComponent comp = newestFirst.get(i);
+            if (comp == null) continue;
+            int id = (comp.getUnformattedText() + "#" + i).hashCode();
+            this.setChatLine(comp, id, counter, false);
+        }
+        this.resetScroll();
+    }
+
     @Override
     public List<String> getSentMessages() {
         return this.sentMessages;

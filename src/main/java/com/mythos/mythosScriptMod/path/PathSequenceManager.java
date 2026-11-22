@@ -1525,7 +1525,10 @@ public class PathSequenceManager {
                                         ? I18n.format("path.common.off")
                                         : I18n.format("path.common.on"));
                     case "toggle_auto_escape":
-                        return "自动逃离: "
+                        String autoEscapeRuleDesc = params.has("ruleName") && !params.get("ruleName").isJsonNull()
+                                ? params.get("ruleName").getAsString().trim() : "";
+                        return "自动逃离" + (autoEscapeRuleDesc.isEmpty() ? "(总开关)" : "[" + autoEscapeRuleDesc + "]")
+                                + ": "
                                 + ((params.has("enabled") && !params.get("enabled").getAsBoolean())
                                         ? I18n.format("path.common.off")
                                         : I18n.format("path.common.on"));
@@ -3105,7 +3108,10 @@ public class PathSequenceManager {
                 case "toggle_auto_escape":
                     final boolean toggleAutoEscapeEnabled = !params.has("enabled")
                             || params.get("enabled").getAsBoolean();
-                    return player -> AutoEscapeHandler.setMasterEnabled(toggleAutoEscapeEnabled);
+                    final String autoEscapeRuleName = params.has("ruleName") && !params.get("ruleName").isJsonNull()
+                            ? params.get("ruleName").getAsString().trim() : "";
+                    return player -> AutoEscapeHandler.setRuleEnabled(autoEscapeRuleName,
+                            toggleAutoEscapeEnabled);
                 case "toggle_baritone_free_look":
                     final boolean toggleBaritoneFreeLookEnabled = !params.has("enabled")
                             || params.get("enabled").getAsBoolean();
