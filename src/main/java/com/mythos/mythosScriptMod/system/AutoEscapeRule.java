@@ -14,6 +14,11 @@ public class AutoEscapeRule {
     public static final String PLAYER_GAME_MODE_SPECTATOR = "spectator";
     public static final String PLAYER_GAME_MODE_UNKNOWN = "unknown";
 
+    /** 逃离触发时打断谁：前后台都停（默认）/ 只停前台 / 只停后台。 */
+    public static final String STOP_SCOPE_ALL = "all";
+    public static final String STOP_SCOPE_FOREGROUND = "foreground";
+    public static final String STOP_SCOPE_BACKGROUND = "background";
+
     public String name;
     public String category;
     public boolean enabled;
@@ -38,6 +43,9 @@ public class AutoEscapeRule {
     public int restartDelaySeconds;
     public String restartSequenceName;
     public boolean ignoreTargetsUntilRestartComplete;
+
+    /** 触发逃离时打断哪些序列：all / foreground / background。 */
+    public String stopScope;
 
     // 运行时状态（不持久化）
     public transient boolean triggerLatched = false;
@@ -71,6 +79,8 @@ public class AutoEscapeRule {
         this.restartDelaySeconds = DEFAULT_RESTART_DELAY_SECONDS;
         this.restartSequenceName = "";
         this.ignoreTargetsUntilRestartComplete = false;
+
+        this.stopScope = STOP_SCOPE_ALL;
     }
 
     public void ensureLists() {
@@ -102,6 +112,7 @@ public class AutoEscapeRule {
         escapeSequenceName = escapeSequenceName == null ? "" : escapeSequenceName.trim();
         restartSequenceName = restartSequenceName == null ? "" : restartSequenceName.trim();
         playerGameModeFilter = normalizePlayerGameModeFilter(playerGameModeFilter);
+        stopScope = normalizeStopScope(stopScope);
 
         ensureLists();
         entityTypes = sanitizeStringList(entityTypes);
@@ -142,9 +153,28 @@ public class AutoEscapeRule {
         copy.restartDelaySeconds = this.restartDelaySeconds;
         copy.restartSequenceName = this.restartSequenceName;
         copy.ignoreTargetsUntilRestartComplete = this.ignoreTargetsUntilRestartComplete;
+        copy.stopScope = this.stopScope;
         copy.triggerLatched = this.triggerLatched;
         copy.normalize();
         return copy;
+    }
+
+    public static String normalizeStopScope(String value) {
+        String normalized = value == null ? "" : value.trim().toLowerCase();
+        switch (normalized) {
+            case STOP_SCOPE_FOREGROUND:
+            case "front":
+            case "前台":
+            case "仅前台":
+                return STOP_SCOPE_FOREGROUND;
+            case STOP_SCOPE_BACKGROUND:
+            case "back":
+            case "后台":
+            case "仅后台":
+                return STOP_SCOPE_BACKGROUND;
+            default:
+                return STOP_SCOPE_ALL;
+        }
     }
 
     public static String normalizePlayerGameModeFilter(String value) {

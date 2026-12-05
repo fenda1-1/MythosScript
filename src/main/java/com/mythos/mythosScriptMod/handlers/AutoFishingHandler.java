@@ -533,8 +533,11 @@ public class AutoFishingHandler {
         saveConfig();
 
         if (com.mythos.mythosScriptMod.mcp.NexusSessions.boundPlayer() != null && cfg().sendStatusMessage) {
-            com.mythos.mythosScriptMod.mcp.NexusSessions.boundPlayer().sendMessage(new TextComponentString(I18n.format(
-                    rt().enabled ? "msg.auto_fishing.enabled" : "msg.auto_fishing.disabled")));
+            net.minecraft.client.entity.EntityPlayerSP fishingPlayer =
+                    com.mythos.mythosScriptMod.mcp.NexusSessions.boundPlayer();
+            fishingPlayer.sendMessage(new TextComponentString(
+                    com.mythos.mythosScriptMod.utils.ModUtils.chatPrefixFor(fishingPlayer)
+                            + I18n.format(rt().enabled ? "msg.auto_fishing.enabled" : "msg.auto_fishing.disabled")));
         }
     }
 
@@ -980,7 +983,10 @@ public class AutoFishingHandler {
         resetRuntimeState();
 
         if (com.mythos.mythosScriptMod.mcp.NexusSessions.boundPlayer() != null && cfg().sendStatusMessage) {
-            com.mythos.mythosScriptMod.mcp.NexusSessions.boundPlayer().sendMessage(new TextComponentString(I18n.format(key)));
+            net.minecraft.client.entity.EntityPlayerSP noticePlayer =
+                    com.mythos.mythosScriptMod.mcp.NexusSessions.boundPlayer();
+            noticePlayer.sendMessage(new TextComponentString(
+                    com.mythos.mythosScriptMod.utils.ModUtils.chatPrefixFor(noticePlayer) + I18n.format(key)));
         }
     }
 }

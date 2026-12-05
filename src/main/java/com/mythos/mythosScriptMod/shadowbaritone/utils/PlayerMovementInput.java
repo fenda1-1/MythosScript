@@ -22,6 +22,8 @@ import com.mythos.mythosScriptMod.config.HumanLikeMovementConfig;
 import com.mythos.mythosScriptMod.config.ModConfig;
 import com.mythos.mythosScriptMod.shadowbaritone.api.pathing.goals.Goal;
 import com.mythos.mythosScriptMod.shadowbaritone.Baritone;
+import com.mythos.mythosScriptMod.otherfeatures.handler.movement.MovementFeatureManager;
+import com.mythos.mythosScriptMod.path.PathSequenceEventListener;
 import com.mythos.mythosScriptMod.shadowbaritone.api.pathing.movement.IRoutePointMovement;
 import com.mythos.mythosScriptMod.shadowbaritone.api.pathing.path.IPathExecutor;
 import com.mythos.mythosScriptMod.shadowbaritone.api.utils.BetterBlockPos;
@@ -50,7 +52,13 @@ public class PlayerMovementInput extends MovementInput {
         this.moveForward = 0.0F;
 
         boolean desiredJump = handler.isInputForcedDown(Input.JUMP);
+        // 「寻路强制潜行」：寻路期间潜行只读 Baritone 内部的 force 表，
+        // 模拟按键在这条链路上会被每 tick 冲掉，所以直接在这里接管。
+        // 序列开始时记一份潜行基线，整条序列按它保持；序列里的模拟按键可以临时改写。
         boolean desiredSneak = handler.isInputForcedDown(Input.SNEAK);
+        if (!desiredSneak && MovementFeatureManager.isEnabled("force_sneak")) {
+            desiredSneak = com.mythos.mythosScriptMod.system.SimulatedKeyInputManager.isPathSneakHeld();
+        }
 
         float desiredForward = 0.0F;
         float desiredStrafe = 0.0F;

@@ -438,11 +438,29 @@ public class mythosScriptMod {
 
     @SubscribeEvent
     public void onClientDisconnected(FMLNetworkEvent.ClientDisconnectionFromServerEvent event) {
-        LOGGER.info("已从服务器断开连接，将重置所有Mod状态。");
+        // Resolve WHO dropped. The event carries the connection, so under Nexus
+        // multi-account we can stop just that session's sequences instead of
+        // tearing down every account's script (report: human quit killed the
+        // bot's background sequence).
+        String droppedOwner = null;
+        try {
+            if (com.mythos.mythosScriptMod.mcp.NexusSessions.present()) {
+                droppedOwner = com.mythos.mythosScriptMod.mcp.NexusSessions
+                        .ownerForNetworkManager(event.getManager());
+            }
+        } catch (Throwable ignored) {
+        }
+        final String stoppedOwner = droppedOwner;
+        if (stoppedOwner != null) {
+            LOGGER.info("已从服务器断开连接（会话 '{}'），只停止该会话的序列。", stoppedOwner);
+            mc.addScheduledTask(() -> PathSequenceEventListener.stopSequencesForOwner(stoppedOwner));
+        } else {
+            LOGGER.info("已从服务器断开连接，将重置所有Mod状态。");
+            mc.addScheduledTask(mythosScriptMod::resetAllStates);
+        }
         JsonObject triggerData = new JsonObject();
         triggerData.addProperty("state", "disconnected");
         LegacySequenceTriggerManager.triggerEvent(LegacySequenceTriggerManager.TRIGGER_SERVER_DISCONNECT, triggerData);
-        mc.addScheduledTask(mythosScriptMod::resetAllStates);
         mc.addScheduledTask(FlyHandler.INSTANCE::onClientDisconnect);
         mc.addScheduledTask(SpeedHandler.INSTANCE::onClientDisconnect);
         mc.addScheduledTask(MovementFeatureManager.INSTANCE::onClientDisconnect);
@@ -686,7 +704,17 @@ public class mythosScriptMod {
                         pipeline.remove("keycommand_packet_handler");
                         LOGGER.info("在注入前移除了已存在的 packet handler。");
                     }
-                    pipeline.addBefore("packet_handler", "keycommand_packet_handler", new PacketCaptureHandler());
+                    // Owner must be resolved from the connection itself: with Nexus
+                    // multi-account every bot has its own NetworkManager, and a
+                    // handler constructed with no owner writes into the human ""
+                    // bucket, which made one account's title packets trigger
+                    // another account's packet-text waits.
+                    String captureOwner = com.mythos.mythosScriptMod.mcp.NexusSessions.ownerForNetworkManager(networkManager);
+                    if (captureOwner == null) {
+                        captureOwner = "";
+                    }
+                    pipeline.addBefore("packet_handler", "keycommand_packet_handler", new PacketCaptureHandler(captureOwner));
+                    LOGGER.info("PacketCaptureHandler 归属会话: '{}'", captureOwner);
                     LOGGER.info("步骤 4: PacketCaptureHandler 已成功注入到网络管道中！");
 
                 } catch (Exception e) {

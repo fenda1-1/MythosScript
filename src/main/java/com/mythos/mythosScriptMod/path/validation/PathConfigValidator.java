@@ -226,7 +226,7 @@ public final class PathConfigValidator {
                 List<ActionData> actions = step.getActions() == null ? Collections.emptyList() : step.getActions();
                 for (int actionIndex = 0; actionIndex < actions.size(); actionIndex++) {
                     ActionData action = actions.get(actionIndex);
-                    validateAction(sequenceName, stepIndex, actionIndex, action, actions, sequenceNames,
+                    validateAction(sequenceName, stepIndex, actionIndex, action, actions, steps, sequenceNames,
                             getVariableContext(variableContexts, sequenceName), issues);
                     collectPersistentUuidOwner(sequenceName, stepIndex, actionIndex, action, uuidOwners);
                     collectGraphEdge(sequenceName, action, graph);
@@ -255,7 +255,7 @@ public final class PathConfigValidator {
                 }
             }
         }
-        validateAction(safe(currentSequenceName).trim(), -1, -1, action, null, sequenceNames,
+        validateAction(safe(currentSequenceName).trim(), -1, -1, action, null, null, sequenceNames,
                 ActionParameterVariableResolver.buildContext(currentSequenceName, sequences), issues);
         return issues;
     }
@@ -497,8 +497,42 @@ public final class PathConfigValidator {
                 label + "格式无效", detail));
     }
 
+    private static boolean isGlobalLabelScope(JsonObject params) {
+        if (params == null || !params.has("labelScope")) {
+            return false;
+        }
+        try {
+            return "GLOBAL".equalsIgnoreCase(safe(params.get("labelScope").getAsString()).trim());
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    /**
+     * 全局标签校验用：把当前步骤排在前面，后面跟其它所有步骤的动作，拼成一个顺序列表。
+     */
+    private static List<ActionData> collectAllStepActions(int currentStepIndex, List<PathStep> allSteps) {
+        if (allSteps == null || allSteps.isEmpty()) {
+            return null;
+        }
+        List<ActionData> ordered = new ArrayList<>();
+        for (int offset = 0; offset < allSteps.size(); offset++) {
+            int index = currentStepIndex + offset;
+            if (currentStepIndex < 0 || index >= allSteps.size() || index < 0) {
+                index = offset;
+            }
+            PathStep step = allSteps.get(index);
+            List<ActionData> stepActions = step == null ? null : step.getActions();
+            if (stepActions == null || stepActions.isEmpty()) {
+                continue;
+            }
+            ordered.addAll(stepActions);
+        }
+        return ordered;
+    }
+
     private static void validateAction(String sequenceName, int stepIndex, int actionIndex, ActionData action,
-            List<ActionData> stepActions, Set<String> sequenceNames,
+            List<ActionData> stepActions, List<PathStep> allSteps, Set<String> sequenceNames,
             ActionParameterVariableResolver.Context variableContext, List<Issue> issues) {
         if (action == null) {
             return;
@@ -565,22 +599,28 @@ public final class PathConfigValidator {
                 if (isBlank(getString(params, "labelName"))) {
                     issues.add(new Issue(Severity.ERROR, "label_name_empty", sequenceName, stepIndex, actionIndex,
                             "标签名为空", "请填写标签名。"));
-                } else if (stepActions != null) {
+                } else {
                     String currentLabel = getString(params, "labelName").trim();
-                    for (int i = 0; i < stepActions.size(); i++) {
-                        if (i == actionIndex) {
-                            continue;
-                        }
-                        ActionData other = stepActions.get(i);
-                        if (other == null || other.type == null || other.params == null
-                                || !"label".equalsIgnoreCase(other.type)) {
-                            continue;
-                        }
-                        String otherLabel = getString(other.params, "labelName").trim();
-                        if (!otherLabel.isEmpty() && otherLabel.equalsIgnoreCase(currentLabel)) {
-                            issues.add(new Issue(Severity.WARNING, "label_name_duplicate", sequenceName, stepIndex, actionIndex,
-                                    "标签名重复", "当前步骤内存在同名标签，goto_label 会跳到第一个匹配标签。"));
-                            break;
+                    boolean globalLabel = isGlobalLabelScope(params);
+                    List<ActionData> scopeActions = globalLabel ? collectAllStepActions(stepIndex, allSteps) : stepActions;
+                    if (scopeActions != null) {
+                        for (int i = 0; i < scopeActions.size(); i++) {
+                            ActionData other = scopeActions.get(i);
+                            if (other == null || other.type == null || other.params == null
+                                    || !"label".equalsIgnoreCase(other.type)) {
+                                continue;
+                            }
+                            if (!globalLabel && i == actionIndex) {
+                                continue;
+                            }
+                            String otherLabel = getString(other.params, "labelName").trim();
+                            if (!otherLabel.isEmpty() && otherLabel.equalsIgnoreCase(currentLabel)) {
+                                issues.add(new Issue(Severity.WARNING, "label_name_duplicate", sequenceName, stepIndex, actionIndex,
+                                        "标签名重复", globalLabel
+                                                ? "整条序列内存在同名标签，全局跳转只会跳到最近的一个匹配标签。"
+                                                : "当前步骤内存在同名标签，goto_label 会跳到第一个匹配标签。"));
+                                break;
+                            }
                         }
                     }
                 }
@@ -590,22 +630,27 @@ public final class PathConfigValidator {
                 if (targetLabel.isEmpty()) {
                     issues.add(new Issue(Severity.ERROR, "goto_label_empty", sequenceName, stepIndex, actionIndex,
                             "目标标签为空", "请填写要跳转的标签名。"));
-                } else if (stepActions != null && !stepActions.isEmpty()) {
-                    boolean found = false;
-                    for (ActionData other : stepActions) {
-                        if (other == null || other.type == null || other.params == null
-                                || !"label".equalsIgnoreCase(other.type)) {
-                            continue;
+                } else {
+                    boolean globalScope = isGlobalLabelScope(params);
+                    List<ActionData> scopeActions = globalScope ? collectAllStepActions(stepIndex, allSteps) : stepActions;
+                    if (scopeActions != null && !scopeActions.isEmpty()) {
+                        boolean found = false;
+                        for (ActionData other : scopeActions) {
+                            if (other == null || other.type == null || other.params == null
+                                    || !"label".equalsIgnoreCase(other.type)) {
+                                continue;
+                            }
+                            String otherLabel = getString(other.params, "labelName").trim();
+                            if (!otherLabel.isEmpty() && otherLabel.equalsIgnoreCase(targetLabel)) {
+                                found = true;
+                                break;
+                            }
                         }
-                        String otherLabel = getString(other.params, "labelName").trim();
-                        if (!otherLabel.isEmpty() && otherLabel.equalsIgnoreCase(targetLabel)) {
-                            found = true;
-                            break;
+                        if (!found) {
+                            issues.add(new Issue(Severity.ERROR, "goto_label_missing", sequenceName, stepIndex, actionIndex,
+                                    "目标标签不存在", (globalScope ? "整条序列内未找到名为 " : "当前步骤内未找到名为 ")
+                                            + targetLabel + " 的标签。"));
                         }
-                    }
-                    if (!found) {
-                        issues.add(new Issue(Severity.ERROR, "goto_label_missing", sequenceName, stepIndex, actionIndex,
-                                "目标标签不存在", "当前步骤内未找到名为 " + targetLabel + " 的标签。"));
                     }
                 }
                 break;

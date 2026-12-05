@@ -112,6 +112,7 @@ public class AutoEscapeHandler {
         String pendingRestartSequenceName = "";
         long restartExecuteAtMs = 0L;
         long lastNotifyAtMs = 0L;
+        boolean escapeInBackground = false;
     }
 
     private AutoEscapeHandler() {
@@ -266,6 +267,10 @@ public class AutoEscapeHandler {
             notifyPlayer(TextFormatting.AQUA + "[自动逃离] "
                     + (enabled ? TextFormatting.GREEN + "规则已开启: " : TextFormatting.RED + "规则已关闭: ")
                     + TextFormatting.WHITE + rule.name);
+            if (enabled && !rt().masterEnabled) {
+                notifyPlayer(TextFormatting.AQUA + "[自动逃离] " + TextFormatting.YELLOW
+                        + "总开关还关着，这条规则开起来也不会触发；要它生效得先把总开关打开。");
+            }
             return true;
         }
         notifyPlayer(TextFormatting.AQUA + "[自动逃离] " + TextFormatting.RED
@@ -391,6 +396,7 @@ public class AutoEscapeHandler {
         rt.pendingRestartSequenceName = "";
         rt.restartExecuteAtMs = 0L;
         rt.lastNotifyAtMs = 0L;
+        rt.escapeInBackground = false;
         for (AutoEscapeRule rule : snapshotRules()) {
             rule.resetRuntimeState();
         }
@@ -438,14 +444,16 @@ public class AutoEscapeHandler {
         }
 
         if (rt.runtimeState == RuntimeState.ESCAPING) {
-            if (!PathSequenceEventListener.foregroundRunner().isTracking()) {
+            // 注意：这里不能再用 isEscapeSequenceRunning()——它本身返回 runtimeState == ESCAPING，
+            // 在 ESCAPING 状态下恒为 true，取反永远不成立，逃离序列跑完也判不出完成。
+            if (!isEscapeRunnerActive()) {
                 onEscapeSequenceCompleted();
             }
             return;
         }
 
         if (rt.runtimeState == RuntimeState.RESTARTING) {
-            if (!PathSequenceEventListener.foregroundRunner().isTracking()) {
+            if (!isEscapeRunnerActive()) {
                 onRestartSequenceCompleted();
             }
             return;
@@ -549,8 +557,12 @@ public class AutoEscapeHandler {
             return;
         }
 
-        stopCurrentSequenceImmediately();
-        PathSequenceManager.runPathSequenceOnce(sequenceName);
+        String stopScope = AutoEscapeRule.normalizeStopScope(rt.activeRule == null ? null : rt.activeRule.stopScope);
+        boolean backgroundEscape = AutoEscapeRule.STOP_SCOPE_BACKGROUND.equals(stopScope);
+        rt.escapeInBackground = backgroundEscape;
+
+        stopCurrentSequenceImmediately(stopScope);
+        startEscapeSequence(sequenceName, backgroundEscape);
         notifyPlayer(TextFormatting.AQUA + "[自动逃离] " + TextFormatting.GREEN
                 + "开始执行后续序列: " + TextFormatting.WHITE + sequenceName);
         if (shouldIgnoreTargetsUntilRestartComplete()) {
@@ -584,20 +596,82 @@ public class AutoEscapeHandler {
         rt.restartExecuteAtMs = 0L;
         rt.runtimeState = RuntimeState.ESCAPING;
 
-        stopCurrentSequenceImmediately();
-        PathSequenceManager.runPathSequenceOnce(sequenceName);
+        String stopScope = AutoEscapeRule.normalizeStopScope(rule.stopScope);
+        boolean backgroundEscape = AutoEscapeRule.STOP_SCOPE_BACKGROUND.equals(stopScope);
+        rt.escapeInBackground = backgroundEscape;
+
+        stopCurrentSequenceImmediately(stopScope);
+        startEscapeSequence(sequenceName, backgroundEscape);
 
         notifyPlayer(TextFormatting.AQUA + "[自动逃离] " + TextFormatting.YELLOW
                 + "检测到附近目标，开始执行逃离序列: " + TextFormatting.WHITE + sequenceName);
     }
 
-    private static void stopCurrentSequenceImmediately() {
-        EmbeddedNavigationHandler.INSTANCE.stop();
-        PathSequenceManager.clearRunSequenceCallStack();
-        if (PathSequenceEventListener.foregroundRunner().isTracking()) {
-            PathSequenceEventListener.foregroundRunner().stopTracking();
+    /** 只停后台那档，逃离序列自己也得后台跑，否则它刚开跑就把前台顶掉。 */
+    private static void startEscapeSequence(String sequenceName, boolean backgroundEscape) {
+        if (!backgroundEscape) {
+            PathSequenceManager.runPathSequenceOnce(sequenceName);
+            return;
         }
-        GuiInventory.isLooping = false;
+        PathSequenceManager.PathSequence sequence = PathSequenceManager.getSequence(sequenceName);
+        if (sequence == null) {
+            PathSequenceManager.runPathSequenceOnce(sequenceName);
+            return;
+        }
+        PathSequenceEventListener.startBackgroundSequence(sequence, 0, null);
+    }
+
+    /**
+     * 逃离序列还在跑吗：后台档按「逃离序列名」去后台 runner 里找，
+     * 不能拿「有没有任何后台序列在跑」当判据——别的后台序列还在跑时
+     * 逃离早结束了也永远判不出完成，重启序列就一直排不上。
+     */
+    private static boolean isEscapeRunnerActive() {
+        SessionRuntime rt = rt();
+        String escapeName = rt.activeEscapeSequenceName == null ? "" : rt.activeEscapeSequenceName.trim();
+        if (rt.escapeInBackground) {
+            return PathSequenceEventListener.hasActiveBackgroundSequence(escapeName);
+        }
+        PathSequenceEventListener runner = PathSequenceEventListener.foregroundRunner();
+        if (runner == null || !runner.isTracking()) {
+            return false;
+        }
+        if (escapeName.isEmpty()) {
+            return true;
+        }
+        return runner.isTrackingSequence(escapeName);
+    }
+
+    private static void stopCurrentSequenceImmediately() {
+        stopCurrentSequenceImmediately(AutoEscapeRule.STOP_SCOPE_ALL);
+    }
+
+    /**
+     * 按规则的「停止范围」打断序列：all 走 !stop（前后台一起停，旧行为），
+     * foreground 只停前台并取消寻路，background 只停后台、前台寻路与序列不动。
+     */
+    private static void stopCurrentSequenceImmediately(String stopScope) {
+        String scope = AutoEscapeRule.normalizeStopScope(stopScope);
+        boolean stopForeground = !AutoEscapeRule.STOP_SCOPE_BACKGROUND.equals(scope);
+        boolean stopBackground = !AutoEscapeRule.STOP_SCOPE_FOREGROUND.equals(scope);
+        String owner = com.mythos.mythosScriptMod.mcp.NexusSessions.currentTickOwner();
+
+        if (stopForeground && stopBackground) {
+            EmbeddedNavigationHandler.INSTANCE.stop();
+        } else if (stopForeground) {
+            PathSequenceEventListener.stopForegroundSequenceByActionForOwner(owner);
+            EmbeddedNavigationHandler.INSTANCE.cancelPathingOnly();
+        } else {
+            PathSequenceEventListener.stopBackgroundRunnersForOwner(owner);
+        }
+
+        if (stopForeground) {
+            PathSequenceManager.clearRunSequenceCallStack();
+            if (PathSequenceEventListener.foregroundRunner().isTracking()) {
+                PathSequenceEventListener.foregroundRunner().stopTracking();
+            }
+            GuiInventory.isLooping = false;
+        }
     }
 
     private static boolean hasMatchingThreatNearby(EntityPlayerSP player, AutoEscapeRule rule) {
@@ -848,8 +922,12 @@ public class AutoEscapeHandler {
             return;
         }
         rt.lastNotifyAtMs = now;
-        if (com.mythos.mythosScriptMod.mcp.NexusSessions.boundPlayer() != null) {
-            com.mythos.mythosScriptMod.mcp.NexusSessions.boundPlayer().sendMessage(new TextComponentString(message));
+        net.minecraft.client.entity.EntityPlayerSP notifyTarget =
+                com.mythos.mythosScriptMod.mcp.NexusSessions.boundPlayer();
+        if (notifyTarget != null) {
+            // 多开时每条状态都带号名，方便看出是哪个号触发的。
+            notifyTarget.sendMessage(new TextComponentString(
+                    com.mythos.mythosScriptMod.utils.ModUtils.chatPrefixFor(notifyTarget) + message));
         }
     }
 

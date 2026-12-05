@@ -176,6 +176,23 @@ public final class NexusSessions {
         return resolve(player.getName());
     }
 
+    /**
+     * Display name of the session that owns a concrete player, or "" for the
+     * human connection. Used to tag chat messages so every account's status
+     * line says which account it came from.
+     */
+    public static String ownerForPlayer(net.minecraft.client.entity.EntityPlayerSP player) {
+        if (!init() || player == null) return "";
+        try {
+            Object s = resolveForPlayer(player);
+            if (s == null || isHuman(s)) return "";
+            Object u = username(s);
+            return u == null ? "" : String.valueOf(u);
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
     /** The FOREGROUND player — mounted session's pinned player when a bot is
      *  mounted, else the human pseudo-session's pinned player (the real live
      *  EntityPlayerSP the keyboard drives). Null when Nexus absent. */
@@ -210,6 +227,30 @@ public final class NexusSessions {
             Object u = mounted == null ? null : field(mounted, "username");
             return u == null ? null : String.valueOf(u);
         } catch (Throwable ignored) { return null; }
+    }
+
+    /**
+     * Owner key of the session that owns a concrete NetworkManager, or null
+     * when the connection cannot be attributed. The human connection maps to
+     * "" (same key as currentTickOwner), so callers can key per-session state
+     * the exact same way the runners do.
+     */
+    public static String ownerForNetworkManager(Object networkManager) {
+        if (!init() || networkManager == null) return null;
+        try {
+            Object mgr = mgrGet.invoke(null);
+            @SuppressWarnings("unchecked")
+            List<Object> list = (List<Object>) mgrSessions.invoke(mgr);
+            for (Object s : list) {
+                net.minecraft.client.entity.EntityPlayerSP p = player(s);
+                if (p == null || p.connection == null) continue;
+                if (p.connection.getNetworkManager() != networkManager) continue;
+                if (isHuman(s)) return "";
+                Object u = username(s);
+                return u == null ? "" : String.valueOf(u);
+            }
+        } catch (Throwable ignored) {}
+        return null;
     }
 
     /** True when the given session object is the human pseudo-session. */

@@ -105,6 +105,12 @@ public class SimulatedKeyInputManager {
         private final Set<Integer> backgroundActionKeys = Collections.newSetFromMap(new ConcurrentHashMap<Integer, Boolean>());
         private final Set<Integer> foregroundTapKeys = Collections.newSetFromMap(new ConcurrentHashMap<Integer, Boolean>());
         private final Set<Integer> backgroundTapKeys = Collections.newSetFromMap(new ConcurrentHashMap<Integer, Boolean>());
+        // 「寻路强制潜行」用：序列里「模拟按键」显式抬起过的键，要压过玩家真实按住的状态，
+        // 否则玩家一直按着 Shift 时序列里的抬起动作会失效。
+        private final Set<Integer> actionReleasedKeys = Collections.newSetFromMap(new ConcurrentHashMap<Integer, Boolean>());
+        // 序列开始时的潜行状态快照：开启「寻路强制潜行」后，整条序列按这个状态保持。
+        private boolean pathSneakBaselineActive;
+        private boolean pathSneakBaselineValue;
         private final Queue<SyntheticKeyboardEvent> syntheticKeyboardEvents = new ConcurrentLinkedQueue<>();
     }
 
@@ -206,6 +212,75 @@ public class SimulatedKeyInputManager {
         });
     }
 
+    /**
+     * 「寻路强制潜行」进入序列时调用：把此刻真实的潜行状态记成基线，
+     * 整条序列按这个基线保持，序列里的模拟按键可以临时改，改完回到基线。
+     */
+    public static void beginPathSneakBaseline() {
+        if (!isPathSneakFeatureOn()) {
+            return;
+        }
+        runOnClientThread(() -> {
+            RuntimeState rt = rt();
+            rt.pathSneakBaselineValue = isEitherKeyDown(Keyboard.KEY_LSHIFT, Keyboard.KEY_RSHIFT);
+            rt.pathSneakBaselineActive = true;
+            rt.actionReleasedKeys.clear();
+            // 基线是「潜着」时，真正按住模拟 Shift，这样步骤之间的空档也保持潜行。
+            if (rt.pathSneakBaselineValue) {
+                rt.managedKeys.add(Keyboard.KEY_LSHIFT);
+                INSTANCE.pressKey(Keyboard.KEY_LSHIFT, false, false);
+            }
+        });
+    }
+
+    private static boolean isPathSneakFeatureOn() {
+        try {
+            return com.mythos.mythosScriptMod.otherfeatures.handler.movement.MovementFeatureManager
+                    .isEnabled("force_sneak");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 序列结束时调用：把潜行状态还原成序列开始那一刻的样子。
+     * 开始潜着 → 结束还潜着；开始没潜（哪怕中途按住过）→ 结束松开。
+     */
+    public static void endPathSneakBaseline() {
+        runOnClientThread(() -> {
+            RuntimeState rt = rt();
+            if (!rt.pathSneakBaselineActive) {
+                return;
+            }
+            boolean restore = rt.pathSneakBaselineValue;
+            rt.pathSneakBaselineActive = false;
+            rt.pathSneakBaselineValue = false;
+            rt.actionReleasedKeys.remove(Keyboard.KEY_LSHIFT);
+            rt.actionReleasedKeys.remove(Keyboard.KEY_RSHIFT);
+            if (restore) {
+                INSTANCE.pressKey(Keyboard.KEY_LSHIFT, false, false);
+            } else {
+                INSTANCE.releaseKey(Keyboard.KEY_LSHIFT);
+                INSTANCE.releaseKey(Keyboard.KEY_RSHIFT);
+            }
+        });
+    }
+
+    /**
+     * 当前这一 tick 是否应该按住潜行。
+     * 基线生效时以基线为准（序列里「模拟按键」按下/抬起可临时改写）；
+     * 没有基线时退回真实键盘状态。
+     */
+    public static boolean isPathSneakHeld() {
+        RuntimeState rt = rt();
+        if (rt.actionReleasedKeys.contains(Keyboard.KEY_LSHIFT)
+                || rt.actionReleasedKeys.contains(Keyboard.KEY_RSHIFT)) {
+            return false;
+        }
+        boolean realDown = isEitherKeyDown(Keyboard.KEY_LSHIFT, Keyboard.KEY_RSHIFT);
+        return rt.pathSneakBaselineActive ? (rt.pathSneakBaselineValue || realDown) : realDown;
+    }
+
     public static boolean isKeyDown(int keyCode) {
         return Keyboard.isKeyDown(keyCode) || INSTANCE.isSimulatedKeyDown(keyCode);
     }
@@ -289,18 +364,25 @@ public class SimulatedKeyInputManager {
         rt.managedKeys.add(keyCode);
         Set<Integer> scopedActionKeys = background ? rt.backgroundActionKeys : rt.foregroundActionKeys;
         Set<Integer> scopedTapKeys = background ? rt.backgroundTapKeys : rt.foregroundTapKeys;
+        boolean shiftKey = keyCode == Keyboard.KEY_LSHIFT || keyCode == Keyboard.KEY_RSHIFT;
         switch (state) {
             case "Down":
                 scopedActionKeys.add(keyCode);
                 scopedTapKeys.remove(keyCode);
                 rt.syntheticActionKeys.add(keyCode);
                 rt.syntheticTapKeys.remove(keyCode);
+                if (shiftKey) {
+                    rt.actionReleasedKeys.remove(keyCode);
+                }
                 applyStateChange(keyCode, "Down", false);
                 dispatchSyntheticKeyboardEvent(new SyntheticKeyboardEvent(keyCode, getEventCharacter(keyCode), true));
                 break;
             case "Up":
                 scopedActionKeys.remove(keyCode);
                 scopedTapKeys.remove(keyCode);
+                if (shiftKey) {
+                    rt.actionReleasedKeys.add(keyCode);
+                }
                 refreshSyntheticKeyState(keyCode, true);
                 break;
             default:
@@ -450,6 +532,9 @@ public class SimulatedKeyInputManager {
         rt.heldKeys.clear();
         rt.pendingReleaseTicks.clear();
         rt.managedKeys.clear();
+        rt.actionReleasedKeys.clear();
+        rt.pathSneakBaselineActive = false;
+        rt.pathSneakBaselineValue = false;
 
         for (Integer keyCode : keysToReset) {
             KeyBinding.setKeyBindState(keyCode, Keyboard.isKeyDown(keyCode));

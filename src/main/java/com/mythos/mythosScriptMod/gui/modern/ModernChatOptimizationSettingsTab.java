@@ -240,7 +240,8 @@ public final class ModernChatOptimizationSettingsTab {
         applyChatPresentation(settings);
         TextureManagerHelper.clearCache();
         if (settings.enableTimedMessage) {
-            GlobalEventListener.timedMessageTickCounter = 0;
+            GlobalEventListener.TIMED_MESSAGE_TICK_COUNTERS.put(
+                    com.mythos.mythosScriptMod.system.ProfileManager.currentConfigOwner(), 0);
         }
         ChatOptimizationConfig.save();
         PacketInterceptConfig.load();

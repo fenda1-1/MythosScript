@@ -328,8 +328,8 @@ public class PathSequenceManager {
             return "未配置";
         }
         List<String> parts = new ArrayList<>();
-        String typeDisplay = describeEntityTypeDisplay(params.has("entityType") ? params.get("entityType").getAsString() : "");
-        String entityName = params.has("entityName") ? params.get("entityName").getAsString().trim() : "";
+        String typeDisplay = describeEntityTypeDisplay(getStringParam(params, "entityType", ""));
+        String entityName = getStringParam(params, "entityName", "").trim();
         if (!typeDisplay.isEmpty()) {
             parts.add(typeDisplay);
         }
@@ -2767,6 +2767,16 @@ public class PathSequenceManager {
                                 return;
                             }
                             resolvedSlotId = slotResult.getSlotIndex();
+                        }
+                        EntityPlayerSP clickPlayer = Minecraft.getMinecraft().player;
+                        if (clickPlayer == null || clickPlayer.openContainer == null || resolvedSlotId < 0
+                                || resolvedSlotId >= clickPlayer.openContainer.inventorySlots.size()) {
+                            mythosScriptMod.LOGGER.warn("[legacy_path] window_click 跳过: 槽位 {} 超出当前容器 (size={})",
+                                    resolvedSlotId,
+                                    clickPlayer == null || clickPlayer.openContainer == null
+                                            ? -1
+                                            : clickPlayer.openContainer.inventorySlots.size());
+                            return;
                         }
                         if (!windowContainsText.trim().isEmpty()) {
                             Minecraft mc = Minecraft.getMinecraft();

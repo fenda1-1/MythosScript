@@ -356,7 +356,11 @@ public final class LegacySequenceTriggerManager {
                 continue;
             }
 
-            String ruleKey = normalizedType + "|" + safe(rule.name) + "|" + safe(rule.sequenceName);
+            // Cooldown is per session: under Mythos Nexus every bot fires the
+            // same rule, and a shared key let the first bot's timestamp swallow
+            // the others (their reconnect would sit in cooldown and never run).
+            String ruleKey = normalizedType + "|" + safe(rule.name) + "|" + safe(rule.sequenceName)
+                    + "|" + ProfileManager.currentConfigOwner();
             long lastTime = LAST_TRIGGER_TIMES.containsKey(ruleKey) ? LAST_TRIGGER_TIMES.get(ruleKey) : 0L;
             if (rule.cooldownMs > 0 && now - lastTime < rule.cooldownMs) {
                 if (debugEnabled) {

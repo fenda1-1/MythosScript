@@ -97,13 +97,35 @@ public class ModUtils {
 
     public static String nexusChatPrefix() {
         try {
-            String owner = com.mythos.mythosScriptMod.mcp.NexusSessions.currentTickOwner();
-            if (owner == null || owner.isEmpty()) return "";
-            int idx = Math.abs(owner.hashCode()) % OWNER_CHAT_COLORS.length;
-            return OWNER_CHAT_COLORS[idx] + "[" + owner + "] \u00a7r";
+            return ownerChatPrefix(com.mythos.mythosScriptMod.mcp.NexusSessions.currentTickOwner());
         } catch (Throwable t) {
             return "";
         }
+    }
+
+    /**
+     * Same prefix, but resolved from the player that is about to receive the
+     * message. Handler status lines (杀戮光环/飞行/自动钓鱼 ...) are pushed from
+     * the human client thread even when a bot flipped the switch, so the tick
+     * owner is often "" there; going through the receiving player keeps the
+     * account name on the line.
+     */
+    public static String chatPrefixFor(net.minecraft.client.entity.EntityPlayerSP player) {
+        try {
+            String owner = com.mythos.mythosScriptMod.mcp.NexusSessions.ownerForPlayer(player);
+            if (owner == null || owner.isEmpty()) {
+                owner = com.mythos.mythosScriptMod.mcp.NexusSessions.currentTickOwner();
+            }
+            return ownerChatPrefix(owner);
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static String ownerChatPrefix(String owner) {
+        if (owner == null || owner.isEmpty()) return "";
+        int idx = Math.abs(owner.hashCode()) % OWNER_CHAT_COLORS.length;
+        return OWNER_CHAT_COLORS[idx] + "[" + owner + "] \u00a7r";
     }
 
     public static void disconnectFromCurrentWorld() {

@@ -988,6 +988,9 @@ public class PathSequenceEventListener {
     private long deferredWaitStartCapturedRecaptureVersion = 0L;
     private long deferredWaitStartPacketTextVersion = 0L;
     private long deferredWaitStartPacketFieldTimestamp = 0L;
+    /** 等待数据包文本启动后的宽限 tick 数：这段窗口内允许命中已有缓存。
+     *  服务器提示常常在等待动作开始前一两秒就到，只认「开始之后新进的包」会整条漏掉。 */
+    private static final int INITIAL_PACKET_TEXT_SCAN_TICKS = 40;
     // --- 新增结束 ---
 
     // --- 旧动作系统运行时变量/控制流状态 ---
@@ -1735,6 +1738,30 @@ public class PathSequenceEventListener {
         stopBackgroundRunnersFor(owner);
     }
 
+    /**
+     * Stop one session's foreground and background runners, leaving every
+     * other account alone. Used when a single connection drops in Nexus
+     * multi-account — the old path stopped all accounts (B: human quit killed
+     * the bot's background sequence).
+     *
+     * @param owner the session owner key; "" is the human connection.
+     */
+    public static void stopSequencesForOwner(String owner) {
+        String key = owner == null ? "" : owner;
+        PathSequenceEventListener runner = key.isEmpty() ? instance : foregroundRunners.get(key);
+        if (runner != null && runner.hasActiveExecution()) {
+            runner.markExecutionResult(false, "会话断开，序列已停止");
+            runner.stopTracking();
+        }
+        if (!key.isEmpty()) {
+            foregroundRunners.remove(key);
+        } else if (instance != null) {
+            // Keep the human singleton registered (the UI reads it), just stop it.
+            instance.stopNavigation();
+        }
+        stopBackgroundRunnersFor(key);
+    }
+
     public static boolean stopForegroundSequenceByAction() {
         PathSequenceEventListener runner = foregroundRunner();
         if (runner == null || !runner.hasActiveExecution()) {
@@ -1833,6 +1860,24 @@ public class PathSequenceEventListener {
     public static boolean hasActiveBackgroundSequence() {
         for (PathSequenceEventListener runner : new ArrayList<>(backgroundRunners)) {
             if (runner != null && runner.isTracking()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 后台是否还有「这条序列」在跑：只看名字，不限 owner。
+     * 给自动逃离用——不能拿「有没有任何后台序列在跑」当逃离跑完的判据，
+     * 否则别的后台序列还活着就永远等不到重启。
+     */
+    public static boolean hasActiveBackgroundSequence(String sequenceName) {
+        String requested = sequenceName == null ? "" : sequenceName.trim();
+        if (requested.isEmpty()) {
+            return false;
+        }
+        for (PathSequenceEventListener runner : new ArrayList<>(backgroundRunners)) {
+            if (matchesActiveRun(runner, requested, null)) {
                 return true;
             }
         }
@@ -2363,6 +2408,8 @@ public class PathSequenceEventListener {
         this.initialActionIndexForCurrentStep = clampStartActionIndex(sequence, this.currentStepIndex, startActionIndex);
         this.actionIndex = this.initialActionIndexForCurrentStep;
         this.tracking = true;
+        // 「寻路强制潜行」：记下此刻的潜行状态，整条序列按它保持。
+        SimulatedKeyInputManager.beginPathSneakBaseline();
         this.atTarget = false;
         this.tickDelay = 0;
         this.tickDelayDeadlineNanos = -1L;
@@ -2436,12 +2483,21 @@ public class PathSequenceEventListener {
 
     public void stopTracking() {
         if (tracking || pendingLoopRestart) {
-            mythosScriptMod.LOGGER.warn("[sequence-stop-probe] sequence={} background={} step={} action={} tracking={} pendingRestart={} ownsNavigation={} attackSequenceRunning={}",
-                    currentSequence == null ? "<none>" : currentSequence.getName(), backgroundRunner,
-                    currentStepIndex, actionIndex, tracking, pendingLoopRestart, ownsNavigation(),
-                    KillAuraHandler.isAttackSequenceRunning(), new Exception("sequence stop caller"));
+            // 停止探针只在开了「路径序列」调试时才打，平时只留一行 info，
+            // 否则每次正常跑完都往 latest.log 里塞一段堆栈，看着像崩。
+            if (ModConfig.isDebugFlagEnabled(DebugModule.PATH_SEQUENCE)) {
+                mythosScriptMod.LOGGER.warn("[sequence-stop-probe] sequence={} background={} step={} action={} tracking={} pendingRestart={} ownsNavigation={} attackSequenceRunning={}",
+                        currentSequence == null ? "<none>" : currentSequence.getName(), backgroundRunner,
+                        currentStepIndex, actionIndex, tracking, pendingLoopRestart, ownsNavigation(),
+                        KillAuraHandler.isAttackSequenceRunning(), new Exception("sequence stop caller"));
+            } else {
+                mythosScriptMod.LOGGER.info("[sequence-stop] sequence={} background={}",
+                        currentSequence == null ? "<none>" : currentSequence.getName(), backgroundRunner);
+            }
             boolean stopOwnedNavigation = backgroundRunner && ownsNavigation();
             SimulatedKeyInputManager.releasePathActionKeys(backgroundRunner);
+            // 「寻路强制潜行」：序列结束，潜行还原成序列开始那一刻的状态。
+            SimulatedKeyInputManager.endPathSneakBaseline();
             if (ModConfig.isDebugFlagEnabled(DebugModule.PATH_SEQUENCE) && ctxPlayer() != null) {
                 ctxPlayer().sendMessage(new TextComponentString(ModUtils.nexusChatPrefix() + I18n.format("msg.path.debug.sequence_stop",
                         currentSequence != null ? currentSequence.getName() : I18n.format("msg.common.unknown"))));
@@ -3891,8 +3947,8 @@ public class PathSequenceEventListener {
         if (player == null || params == null) {
             return false;
         }
-        String entityType = params.has("entityType") ? params.get("entityType").getAsString().trim() : "";
-        String entityName = params.has("entityName") ? params.get("entityName").getAsString().trim() : "";
+        String entityType = readStringParam(params, "entityType", "").trim();
+        String entityName = readStringParam(params, "entityName", "").trim();
         if (entityType.isEmpty() && entityName.isEmpty()) {
             return false;
         }
@@ -3917,8 +3973,8 @@ public class PathSequenceEventListener {
         if (player == null || ctxWorld() == null || params == null) {
             return matches;
         }
-        String entityType = params.has("entityType") ? params.get("entityType").getAsString().trim() : "";
-        String entityName = params.has("entityName") ? params.get("entityName").getAsString().trim() : "";
+        String entityType = readStringParam(params, "entityType", "").trim();
+        String entityName = readStringParam(params, "entityName", "").trim();
         double radius = params.has("radius") ? params.get("radius").getAsDouble() : defaultRadius;
         if (entityType.isEmpty() && entityName.isEmpty() && !allowEmptyAsAll) {
             return matches;
@@ -4036,7 +4092,7 @@ public class PathSequenceEventListener {
         if (expected.isEmpty()) {
             return false;
         }
-        for (String text : PacketCaptureHandler.getRecentPacketTextsSnapshot()) {
+        for (String text : PacketCaptureHandler.getRecentPacketTextsSnapshot(owner())) {
             if (text != null && text.toLowerCase(Locale.ROOT).contains(expected.toLowerCase(Locale.ROOT))) {
                 return true;
             }
@@ -4122,7 +4178,7 @@ public class PathSequenceEventListener {
         if (expected.isEmpty()) {
             return false;
         }
-        String bossbarText = PacketCaptureHandler.getLatestBossbarText();
+        String bossbarText = PacketCaptureHandler.getLatestBossbarText(owner());
         return bossbarText != null && bossbarText.toLowerCase(Locale.ROOT).contains(expected.toLowerCase(Locale.ROOT));
     }
 
@@ -4256,7 +4312,7 @@ public class PathSequenceEventListener {
                 deferredWaitStartCapturedRecaptureVersion = CapturedIdRuleManager
                         .getCapturedRecaptureVersion(capturedIdKey);
             } else if ("wait_until_packet_text".equals(type)) {
-                deferredWaitStartPacketTextVersion = PacketCaptureHandler.getRecentPacketTextVersion();
+                deferredWaitStartPacketTextVersion = PacketCaptureHandler.getRecentPacketTextVersion(owner());
             } else if ("wait_until_packet_field".equals(type)) {
                 PacketFieldRuleManager.CapturedFieldSnapshot snapshot = resolvePacketFieldSnapshot(actionData.params);
                 deferredWaitStartPacketFieldTimestamp = snapshot == null ? 0L : snapshot.getTimestamp();
@@ -4272,7 +4328,7 @@ public class PathSequenceEventListener {
             waitConditionStartCapturedUpdateVersion = CapturedIdRuleManager.getCapturedUpdateVersion(capturedIdKey);
             waitConditionStartCapturedRecaptureVersion = CapturedIdRuleManager.getCapturedRecaptureVersion(capturedIdKey);
         } else if ("wait_until_packet_text".equals(type)) {
-            waitConditionStartPacketTextVersion = PacketCaptureHandler.getRecentPacketTextVersion();
+            waitConditionStartPacketTextVersion = PacketCaptureHandler.getRecentPacketTextVersion(owner());
         } else if ("wait_until_packet_field".equals(type)) {
             PacketFieldRuleManager.CapturedFieldSnapshot snapshot = resolvePacketFieldSnapshot(actionData.params);
             waitConditionStartPacketFieldTimestamp = snapshot == null ? 0L : snapshot.getTimestamp();
@@ -4296,7 +4352,7 @@ public class PathSequenceEventListener {
         return CapturedIdRuleManager.getCapturedUpdateVersion(capturedIdKey) > startUpdateVersion;
     }
 
-    private boolean evaluatePacketTextWait(ActionData actionData, long startPacketTextVersion) {
+    private boolean evaluatePacketTextWait(ActionData actionData, long startPacketTextVersion, int elapsedTicks) {
         if (actionData == null || actionData.params == null || !actionData.params.has("packetText")) {
             return false;
         }
@@ -4304,11 +4360,18 @@ public class PathSequenceEventListener {
         if (packetText == null || packetText.trim().isEmpty()) {
             return false;
         }
-        if (PacketCaptureHandler.getRecentPacketTextVersion() <= startPacketTextVersion) {
+        // 用 runner 自己的 owner 读缓存，不能用当前 tick 归属：多开时前台序列
+        // 在客户端线程上跑，tick 归属可能是被挂载的那个号，读错就串号。
+        String textOwner = owner();
+        boolean hasNewText = PacketCaptureHandler.getRecentPacketTextVersion(textOwner) > startPacketTextVersion;
+        // 宽限期内允许命中已有缓存：提示常常在等待动作刚开始那一下就跳出来，
+        // 只认「开始之后新进的包」会把这一条整条漏掉。
+        // 宽限期外仍然只认新包，避免被上一次残留的同名提示直接骗过。
+        if (!hasNewText && elapsedTicks > INITIAL_PACKET_TEXT_SCAN_TICKS) {
             return false;
         }
         String expected = packetText.trim().toLowerCase(java.util.Locale.ROOT);
-        for (String text : PacketCaptureHandler.getRecentPacketTextsSnapshot()) {
+        for (String text : PacketCaptureHandler.getRecentPacketTextsSnapshot(textOwner)) {
             if (text != null && text.toLowerCase(java.util.Locale.ROOT).contains(expected)) {
                 return true;
             }
@@ -4439,7 +4502,7 @@ public class PathSequenceEventListener {
 
     private boolean evaluateWaitAction(EntityPlayerSP player, ActionData actionData,
             long startUpdateVersion, long startRecaptureVersion, long startPacketTextVersion,
-            long startPacketFieldTimestamp) {
+            long startPacketFieldTimestamp, int elapsedTicks) {
         if (actionData == null || actionData.type == null) {
             return false;
         }
@@ -4448,7 +4511,7 @@ public class PathSequenceEventListener {
             return evaluateCapturedIdWait(actionData, startUpdateVersion, startRecaptureVersion);
         }
         if ("wait_until_packet_text".equals(type)) {
-            return evaluatePacketTextWait(actionData, startPacketTextVersion);
+            return evaluatePacketTextWait(actionData, startPacketTextVersion, elapsedTicks);
         }
         if ("wait_until_packet_field".equals(type)) {
             return evaluatePacketFieldWait(actionData, startPacketFieldTimestamp);
@@ -4492,7 +4555,8 @@ public class PathSequenceEventListener {
                 deferredWaitStartCapturedUpdateVersion,
                 deferredWaitStartCapturedRecaptureVersion,
                 deferredWaitStartPacketTextVersion,
-                deferredWaitStartPacketFieldTimestamp);
+                deferredWaitStartPacketFieldTimestamp,
+                deferredWaitElapsedTicks);
         boolean cancelled = evaluateWaitCancelExpression(deferredWaitActionData, player);
         boolean timedOut = timeoutTicks > 0 && deferredWaitElapsedTicks >= timeoutTicks;
 
@@ -4577,7 +4641,8 @@ public class PathSequenceEventListener {
                     waitConditionStartCapturedUpdateVersion,
                     waitConditionStartCapturedRecaptureVersion,
                     waitConditionStartPacketTextVersion,
-                    waitConditionStartPacketFieldTimestamp);
+                    waitConditionStartPacketFieldTimestamp,
+                    waitConditionElapsedTicks);
             boolean cancelled = evaluateWaitCancelExpression(actionData, player);
             boolean timedOut = timeoutTicks > 0 && waitConditionElapsedTicks >= timeoutTicks;
 
@@ -4634,10 +4699,16 @@ public class PathSequenceEventListener {
             return Collections.singleton("name");
         }
         if ("label".equals(normalizedType)) {
-            return Collections.singleton("labelName");
+            Set<String> literalKeys = new LinkedHashSet<>();
+            literalKeys.add("labelName");
+            literalKeys.add("labelScope");
+            return literalKeys;
         }
         if ("goto_label".equals(normalizedType)) {
-            return Collections.singleton("targetLabel");
+            Set<String> literalKeys = new LinkedHashSet<>();
+            literalKeys.add("targetLabel");
+            literalKeys.add("labelScope");
+            return literalKeys;
         }
         if ("while_condition".equals(normalizedType)) {
             return Collections.singleton("loopVar");
@@ -4998,6 +5069,24 @@ public class PathSequenceEventListener {
             String targetLabel = resolvedActionData.params.has("targetLabel")
                     ? resolvedActionData.params.get("targetLabel").getAsString().trim()
                     : "";
+            if (isGlobalLabelScope(resolvedActionData.params)) {
+                int[] located = findGlobalLabelPosition(targetLabel);
+                if (located == null) {
+                    recordDebugTrace("goto_label 未找到（全局）: " + targetLabel);
+                    actionIndex++;
+                    tickDelay = 2;
+                    resetWaitConditionState();
+                    consumeDebugProgress("控制流跳转: goto_label(全局) 未找到 " + targetLabel);
+                    return true;
+                }
+                int targetStep = located[0];
+                int targetAction = located[1];
+                jumpToStepAction(targetStep, targetAction);
+                tickDelay = 2;
+                consumeDebugProgress("控制流跨步骤跳转: goto_label(全局) -> " + targetLabel
+                        + " @ 步骤 " + targetStep + " · 动作 " + targetAction);
+                return true;
+            }
             int targetActionIndex = findLabelActionIndex(actions, targetLabel);
             if (targetActionIndex < 0) {
                 recordDebugTrace("goto_label 未找到: " + targetLabel);
@@ -5508,6 +5597,80 @@ public class PathSequenceEventListener {
             }
         }
         return -1;
+    }
+
+    private boolean isGlobalLabelScope(JsonObject params) {
+        if (params == null || !params.has("labelScope")) {
+            return false;
+        }
+        try {
+            String scope = params.get("labelScope").getAsString().trim();
+            return "GLOBAL".equalsIgnoreCase(scope);
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    private int[] findGlobalLabelPosition(String targetLabel) {
+        if (currentSequence == null || targetLabel == null || targetLabel.trim().isEmpty()) {
+            return null;
+        }
+        List<PathStep> sequenceSteps = currentSequence.getSteps();
+        if (sequenceSteps == null || sequenceSteps.isEmpty()) {
+            return null;
+        }
+        String expected = targetLabel.trim();
+        // 先当前步骤，再往后找，最后从头绕一圈，符合「往后跳 / 回到前面」的直觉
+        int stepCount = sequenceSteps.size();
+        for (int offset = 0; offset < stepCount; offset++) {
+            int stepIndex = (currentStepIndex + offset) % stepCount;
+            if (stepIndex < 0 || stepIndex >= stepCount) {
+                continue;
+            }
+            PathStep step = sequenceSteps.get(stepIndex);
+            List<ActionData> stepActions = step == null ? null : step.getActions();
+            int found = findLabelActionIndex(stepActions, expected);
+            if (found >= 0) {
+                return new int[]{stepIndex, found};
+            }
+        }
+        return null;
+    }
+
+    private void jumpToStepAction(int targetStepIndex, int targetActionIndex) {
+        List<PathStep> sequenceSteps = currentSequence == null
+                ? java.util.Collections.emptyList()
+                : currentSequence.getSteps();
+        int safeAction = Math.max(0, targetActionIndex);
+        int safeStep = Math.max(0, targetStepIndex);
+        if (safeStep >= sequenceSteps.size()) {
+            safeStep = Math.max(0, sequenceSteps.size() - 1);
+        }
+        if (safeStep == currentStepIndex) {
+            actionIndex = safeAction;
+            resetWaitConditionState();
+            return;
+        }
+        currentStepIndex = safeStep;
+        actionIndex = safeAction;
+        atTarget = false;
+        currentStepRetryUsed = 0;
+        resetStepPathRetryMonitor();
+        releaseResources();
+        resetAsyncActionState();
+        resetRepeatActionState();
+        resetWaitConditionState();
+        clearDeferredWaitState();
+        resetStepArrivalWaitState();
+        runtimeVariables.enterStep(currentStepIndex);
+        if (currentStepIndex < sequenceSteps.size()) {
+            restartCurrentStepTarget(sequenceSteps.get(currentStepIndex));
+        } else {
+            if (shouldStopNavigationOnSequenceCompletion()) {
+                stopNavigation();
+            }
+            resetStepPathRetryMonitor();
+        }
     }
 
     private boolean handleIfElseBoundary(List<ActionData> actions) {
@@ -6844,14 +7007,15 @@ public class PathSequenceEventListener {
             }
             inRangeCount++;
             String name = getHuntFilterableEntityName(living);
+            boolean armorStandBlocked = living instanceof net.minecraft.entity.item.EntityArmorStand;
             boolean blacklistHit = huntEnableNameBlacklist
                     && KillAuraHandler.getNameListMatchIndex(name, huntNameBlacklist) != Integer.MAX_VALUE;
-            boolean whitelistMatched = !huntEnableNameWhitelist
-                    || getActiveHuntWhitelistMatchIndex(name) != Integer.MAX_VALUE;
-            boolean groupMatched = matchesHuntTargetGroup(living);
+            boolean whitelistMatched = !armorStandBlocked && (!huntEnableNameWhitelist
+                    || getActiveHuntWhitelistMatchIndex(name) != Integer.MAX_VALUE);
+            boolean groupMatched = !armorStandBlocked && matchesHuntTargetGroup(living);
             boolean invisibleBlocked = huntIgnoreInvisible && living.isInvisible();
             boolean finalCandidate = !blacklistHit && whitelistMatched && (huntEnableNameWhitelist || groupMatched)
-                    && !invisibleBlocked;
+                    && !invisibleBlocked && !armorStandBlocked;
             if (whitelistMatched) {
                 whitelistMatchedCount++;
             }
@@ -7229,8 +7393,15 @@ public class PathSequenceEventListener {
                 new AxisAlignedBB(huntCenterX - huntRadius, huntCenterY - huntDownRange,
                         huntCenterZ - huntRadius, huntCenterX + huntRadius,
                         huntCenterY + huntUpRange, huntCenterZ + huntRadius))) {
-            if (entity == null || entity == player || !entity.isEntityAlive()
-                    || getAnyHuntWhitelistMatchIndex(getHuntFilterableEntityName(entity)) == Integer.MAX_VALUE) {
+            if (entity == null || entity == player || !entity.isEntityAlive()) {
+                continue;
+            }
+            // 全息名牌通常由盔甲架承载，攻击目标筛选里盔甲架是硬排除的，
+            // 若这里也按名字算命中，名牌常驻会让复活等待立刻“目标已出现”。
+            if (entity instanceof net.minecraft.entity.item.EntityArmorStand) {
+                continue;
+            }
+            if (getAnyHuntWhitelistMatchIndex(getHuntFilterableEntityName(entity)) == Integer.MAX_VALUE) {
                 continue;
             }
             return true;

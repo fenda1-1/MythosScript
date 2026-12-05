@@ -453,6 +453,12 @@ public final class ModernAutoEscapeWorkbenchTab implements ModernSettingsTab {
                 .custom(new AutoEscapeAreaPanel(ModernFormI18n.tr("gui.modern.escape.u074"),
                         () -> joinAreas(rule.areaBlacklist), value -> rule.areaBlacklist = parseAreas(value),
                         this::startAreaPicker))
+                .section("gui.modern.escape.u095", "gui.modern.escape.u096")
+                .choice("gui.modern.escape.u095", "gui.modern.escape.u096",
+                        choice(() -> AutoEscapeRule.normalizeStopScope(rule.stopScope), value -> rule.stopScope = value),
+                        Arrays.asList(ModernFormSettingsTab.option(AutoEscapeRule.STOP_SCOPE_ALL, "gui.modern.escape.u097"),
+                                ModernFormSettingsTab.option(AutoEscapeRule.STOP_SCOPE_FOREGROUND, "gui.modern.escape.u098"),
+                                ModernFormSettingsTab.option(AutoEscapeRule.STOP_SCOPE_BACKGROUND, "gui.modern.escape.u099")))
                 .section("gui.modern.escape.u006", "gui.modern.escape.u077")
                 .action("gui.modern.escape.u006", "gui.modern.escape.u078",
                         sequenceButtonLabel(rule.escapeSequenceName), ModernFormSettingsTab.ActionStyle.SECONDARY,

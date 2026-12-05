@@ -477,7 +477,9 @@ public class KeybindManager {
             case TOGGLE_AUTO_EAT:
                 AutoEatHandler.setAutoEatEnabledSilently(!AutoEatHandler.autoEatEnabled());
                 AutoEatHandler.saveAutoEatConfig();
-                mc.player.sendMessage(new TextComponentString(I18n.format("msg.keybind.common_toggle_status",
+                mc.player.sendMessage(new TextComponentString(
+                        com.mythos.mythosScriptMod.utils.ModUtils.chatPrefixFor(mc.player)
+                                + I18n.format("msg.keybind.common_toggle_status",
                         I18n.format("keybind.action.toggle_auto_eat.name"),
                         AutoEatHandler.autoEatEnabled() ? I18n.format("gui.common.enabled")
                                 : I18n.format("gui.common.disabled"))));
@@ -503,14 +505,18 @@ public class KeybindManager {
             case TOGGLE_AUTO_PICKUP:
                 AutoPickupHandler.setGlobalEnabledSilently(!AutoPickupHandler.globalEnabled());
                 AutoPickupHandler.saveConfig();
-                mc.player.sendMessage(new TextComponentString(I18n.format("msg.keybind.common_toggle_status",
+                mc.player.sendMessage(new TextComponentString(
+                        com.mythos.mythosScriptMod.utils.ModUtils.chatPrefixFor(mc.player)
+                                + I18n.format("msg.keybind.common_toggle_status",
                         I18n.format("keybind.action.toggle_auto_pickup.name"),
                         AutoPickupHandler.globalEnabled() ? I18n.format("gui.common.enabled")
                                 : I18n.format("gui.common.disabled"))));
                 break;
             case TOGGLE_PACKET_CAPTURE:
                 PacketCaptureHandler.setCapturingForeground(!PacketCaptureHandler.isCapturingForeground());
-                mc.player.sendMessage(new TextComponentString(I18n.format("msg.keybind.common_toggle_status",
+                mc.player.sendMessage(new TextComponentString(
+                        com.mythos.mythosScriptMod.utils.ModUtils.chatPrefixFor(mc.player)
+                                + I18n.format("msg.keybind.common_toggle_status",
                         I18n.format("keybind.action.toggle_packet_capture.name"),
                         PacketCaptureHandler.isCapturingForeground() ? I18n.format("gui.common.enabled")
                                 : I18n.format("gui.common.disabled"))));
@@ -719,7 +725,9 @@ public class KeybindManager {
                 return;
         }
 
-        mc.player.sendMessage(new TextComponentString(I18n.format("msg.keybind.common_toggle_status",
+        mc.player.sendMessage(new TextComponentString(
+                        com.mythos.mythosScriptMod.utils.ModUtils.chatPrefixFor(mc.player)
+                                + I18n.format("msg.keybind.common_toggle_status",
                 action.getDisplayName(),
                 targetEnabled ? I18n.format("gui.common.enabled") : I18n.format("gui.common.disabled"))));
     }
@@ -736,7 +744,9 @@ public class KeybindManager {
         }
         SettingsUtil.save(settings);
         if (mc != null && mc.player != null) {
-            mc.player.sendMessage(new TextComponentString(I18n.format("msg.keybind.common_toggle_status",
+            mc.player.sendMessage(new TextComponentString(
+                        com.mythos.mythosScriptMod.utils.ModUtils.chatPrefixFor(mc.player)
+                                + I18n.format("msg.keybind.common_toggle_status",
                     I18n.format("keybind.action.toggle_baritone_blink.name"),
                     enabled ? I18n.format("gui.common.enabled") : I18n.format("gui.common.disabled"))));
         }

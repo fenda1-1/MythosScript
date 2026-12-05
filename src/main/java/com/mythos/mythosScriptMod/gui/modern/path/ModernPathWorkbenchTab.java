@@ -305,6 +305,7 @@ public final class ModernPathWorkbenchTab implements ModernSettingsTab {
     private ModernMainLayout.Rect stepSettingsTargetBounds;
     private ModernMainLayout.Rect stepSettingsConfirmBounds;
     private ModernMainLayout.Rect stepSettingsCancelBounds;
+    private ModernMainLayout.Rect stepSettingsApplyAllBounds;
     private final List<RectAction> stepSettingsPolicyOptions = new ArrayList<>();
     private ModernMainLayout.Rect stepTargetPickerBounds;
     private ModernMainLayout.Rect stepTargetNavigationBounds;
@@ -4340,7 +4341,26 @@ public final class ModernPathWorkbenchTab implements ModernSettingsTab {
             }
         } else if (ActionEditorUxSupport.isLabelKey(selectedAction.type, field.key)) {
             actionPickerMode = ActionPickerMode.LABEL;
-            if (selectedStep != null) {
+            boolean globalScope = selectedAction.params != null
+                    && "GLOBAL".equalsIgnoreCase(jsonValue(selectedAction.params.get("labelScope")).trim());
+            if (globalScope && selectedSequence != null) {
+                // 全局范围：整条序列所有步骤的标签都能选，选项上带步骤号
+                List<PathStep> scopeSteps = selectedSequence.getSteps();
+                for (int stepIdx = 0; stepIdx < scopeSteps.size(); stepIdx++) {
+                    PathStep scopeStep = scopeSteps.get(stepIdx);
+                    List<ActionData> stepActions = scopeStep == null ? null : scopeStep.getActions();
+                    if (stepActions == null) continue;
+                    for (int i = 0; i < stepActions.size(); i++) {
+                        ActionData action = stepActions.get(i);
+                        if (action == null || !"label".equalsIgnoreCase(safe(action.type))) continue;
+                        String name = action.params == null ? "" : jsonValue(action.params.get("labelName")).trim();
+                        if (name.isEmpty()) continue;
+                        actionPickerOptions.add(new ActionPickerOption(name, name,
+                                tr("gui.modern.path.wb.fmt.step_action", tr("gui.modern.path.wb.fmt.action_n", String.valueOf(i)),
+                                        String.valueOf(stepIdx), String.valueOf(i))));
+                    }
+                }
+            } else if (selectedStep != null) {
                 for (int i = 0; i < selectedStep.getActions().size(); i++) {
                     ActionData action = selectedStep.getActions().get(i);
                     if (action == null || !"label".equalsIgnoreCase(safe(action.type))) continue;
@@ -4777,6 +4797,10 @@ public final class ModernPathWorkbenchTab implements ModernSettingsTab {
         if ("pickupfiltermode".equals(normalizedKey)) {
             return "CUSTOM".equalsIgnoreCase(normalized)
                     ? tr("gui.modern.path.schema.u311") : tr("gui.modern.path.schema.u310");
+        }
+        if ("labelscope".equals(normalizedKey)) {
+            return "GLOBAL".equalsIgnoreCase(normalized)
+                    ? tr("gui.modern.path.schema.u322") : tr("gui.modern.path.schema.u321");
         }
         if (normalized.isEmpty()) return I18n.format("gui.path.action_editor.option.unselected");
         return normalized;
@@ -7530,6 +7554,70 @@ public final class ModernPathWorkbenchTab implements ModernSettingsTab {
         return true;
     }
 
+    /**
+     * Copy the four step-retry values currently shown in the panel onto every step of the
+     * selected sequence. Validation mirrors applyStepSettings() so a bad field never half-writes
+     * the sequence.
+     */
+    private boolean applyStepSettingsToAllSteps() {
+        if (selectedSequence == null || selectedSequence.getSteps().isEmpty()) {
+            return false;
+        }
+        int retry = parseNonNegative("step.settings.retry", selectedStep == null ? 0 : selectedStep.getRetryCount());
+        int timeout = parseNonNegative("step.settings.timeout",
+                selectedStep == null ? 0 : selectedStep.getPathRetryTimeoutSeconds());
+        int tolerance = parseNonNegative("step.settings.tolerance",
+                selectedStep == null ? 0 : selectedStep.getArrivalToleranceBlocks());
+        if (retry < 0 || timeout < 0 || tolerance < 0) {
+            status("gui.modern.path.wb.u152");
+            return false;
+        }
+        boolean runSequence = "RUN_SEQUENCE".equalsIgnoreCase(stepSettingsPolicy);
+        if (runSequence) {
+            PathSequence target = findSequence(stepSettingsTargetSequence);
+            if (target == null || target.getSteps().isEmpty()) {
+                status("gui.modern.path.wb.u153");
+                return false;
+            }
+            if (stepSettingsTargetStepIndex < 0 || stepSettingsTargetStepIndex >= target.getSteps().size()) {
+                status("gui.modern.path.wb.u154");
+                return false;
+            }
+            PathStep targetStep = target.getSteps().get(stepSettingsTargetStepIndex);
+            int actionCount = targetStep == null ? 0 : targetStep.getActions().size();
+            if (actionCount > 0 && (stepSettingsTargetActionIndex < 0
+                    || stepSettingsTargetActionIndex >= actionCount)) {
+                status("gui.modern.path.wb.u155");
+                return false;
+            }
+        }
+        pushHistory("step-settings-all");
+        int applied = 0;
+        for (PathStep step : selectedSequence.getSteps()) {
+            if (step == null) {
+                continue;
+            }
+            step.setRetryCount(retry);
+            step.setPathRetryTimeoutSeconds(timeout);
+            step.setArrivalToleranceBlocks(tolerance);
+            step.setRetryExhaustedPolicy(stepSettingsPolicy);
+            if (runSequence) {
+                step.setRetryExhaustedSequenceName(stepSettingsTargetSequence);
+                step.setRetryExhaustedStepIndex(stepSettingsTargetStepIndex);
+                step.setRetryExhaustedActionIndex(stepSettingsTargetActionIndex);
+            } else {
+                step.setRetryExhaustedSequenceName("");
+                step.setRetryExhaustedStepIndex(0);
+                step.setRetryExhaustedActionIndex(0);
+            }
+            applied++;
+        }
+        bindEditorFields();
+        dirty = true;
+        status(tr("gui.modern.path.wb.fmt.apply_all_done", applied));
+        return true;
+    }
+
     private int parseNonNegative(String key, int fallback) {
         ModernTextField field = fields.get(key);
         try {
@@ -7553,6 +7641,7 @@ public final class ModernPathWorkbenchTab implements ModernSettingsTab {
         stepSettingsTargetBounds = null;
         stepSettingsConfirmBounds = null;
         stepSettingsCancelBounds = null;
+        stepSettingsApplyAllBounds = null;
         stepSettingsPolicyOptions.clear();
         stepTargetSequenceHits.clear();
         stepTargetActionHits.clear();
@@ -7661,6 +7750,10 @@ public final class ModernPathWorkbenchTab implements ModernSettingsTab {
             if (stepSettingsTargetBounds != null && stepSettingsTargetBounds.contains(mouseX, mouseY)
                     && "RUN_SEQUENCE".equalsIgnoreCase(stepSettingsPolicy)) {
                 openStepTargetPicker();
+                return true;
+            }
+            if (stepSettingsApplyAllBounds != null && stepSettingsApplyAllBounds.contains(mouseX, mouseY)) {
+                applyStepSettingsToAllSteps();
                 return true;
             }
             if (stepSettingsConfirmBounds != null && stepSettingsConfirmBounds.contains(mouseX, mouseY)) {
@@ -12838,6 +12931,10 @@ public final class ModernPathWorkbenchTab implements ModernSettingsTab {
                 targetEnabled, mouseX, mouseY);
         stepSettingsConfirmBounds = new ModernMainLayout.Rect(x + width - 150, y + height - 27, 64, 20);
         stepSettingsCancelBounds = new ModernMainLayout.Rect(x + width - 78, y + height - 27, 64, 20);
+        stepSettingsApplyAllBounds = new ModernMainLayout.Rect(x + 12, y + height - 27, 124, 20);
+        boolean canApplyAll = selectedSequence != null && !selectedSequence.getSteps().isEmpty();
+        drawButton(font, stepSettingsApplyAllBounds, "gui.modern.path.wb.u353", false, false, canApplyAll,
+                mouseX, mouseY);
         drawButton(font, stepSettingsConfirmBounds, "gui.modern.path.wb.u333", true, false, true, mouseX, mouseY);
         drawButton(font, stepSettingsCancelBounds, "gui.modern.path.wb.u084", false, false, true, mouseX, mouseY);
         if (stepSettingsPolicyOpen) {

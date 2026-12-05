@@ -550,7 +550,9 @@ public class AutoFollowHandler {
 
     private static void sendHotkeyMessage(String message) {
         if (mc.player != null) {
-            mc.player.sendMessage(new TextComponentString(message));
+            // 开关提示前面带上号名，多开时能看出是哪个号被切了。
+            mc.player.sendMessage(new TextComponentString(
+                    com.mythos.mythosScriptMod.utils.ModUtils.chatPrefixFor(mc.player) + message));
         }
     }
 

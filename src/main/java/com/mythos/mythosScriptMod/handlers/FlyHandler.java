@@ -243,7 +243,8 @@ public class FlyHandler {
         EntityPlayerSP bp = com.mythos.mythosScriptMod.mcp.NexusSessions.boundPlayer();
         if (bp != null) {
             bp.sendMessage(new TextComponentString(
-                    I18n.format(rt().enabled ? "msg.fly.enabled" : "msg.fly.disabled")));
+                    com.mythos.mythosScriptMod.utils.ModUtils.chatPrefixFor(bp)
+                            + I18n.format(rt().enabled ? "msg.fly.enabled" : "msg.fly.disabled")));
         }
     }
 

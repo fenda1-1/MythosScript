@@ -128,6 +128,15 @@ public final class NexusTickBridge {
         // InputOverrideHandler then installed PlayerMovementInput on mc.player
         // and the real keyboard (WASD/jump) went dead. isForeground resolves
         // mounted==null -> human AND a mounted bot in one call.
+        // Per-session "connected to server" trigger. The Forge
+        // ClientConnectedToServerEvent only ever describes the vanilla
+        // connection, and every Nexus bot (mounted or not) connects through
+        // its own BotConnection — so a bot's auto-reconnect never fired that
+        // event and its sequence never restarted. Emit it here instead, once
+        // per ONLINE transition, inside this session's context so the
+        // trigger runs as the bot that just came online.
+        fireServerConnectForSession(bound);
+
         boolean isMounted = isForeground(bound);
         if (!isMounted) {
             dispatchForgePhase(bound, playerStart, clientStart);
@@ -154,6 +163,53 @@ public final class NexusTickBridge {
         // already drives the mounted baritone; driving here would double-tick.
         if (bound != null && !isForeground(bound)) {
             driveBaritoneTick();
+        }
+    }
+
+    /** Last ONLINE stamp per session username, so the connect trigger fires on
+     *  each transition (first join AND every auto-reconnect), not every tick. */
+    private static final java.util.Map<String, Long> LAST_ONLINE_STAMP =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Fire {@code server_connect} for the session bound to this tick thread.
+     * The Forge event behind that trigger only describes the mounted
+     * connection, so background bots under Mythos Nexus never received it and
+     * their scripts never restarted after an auto-reconnect.
+     */
+    private static void fireServerConnectForSession(Object bound) {
+        if (bound == null) {
+            return;
+        }
+        String name = sessionUsername(bound);
+        if (name == null || name.isEmpty()) {
+            return;
+        }
+        long stamp;
+        try {
+            Object v = bound.getClass().getField("onlineSinceNanos").get(bound);
+            stamp = v instanceof Long ? (Long) v : 0L;
+        } catch (Throwable t) {
+            return;
+        }
+        if (stamp <= 0L) {
+            return;
+        }
+        Long prev = LAST_ONLINE_STAMP.get(name);
+        if (prev != null && prev.longValue() == stamp) {
+            return;
+        }
+        LAST_ONLINE_STAMP.put(name, stamp);
+        try {
+            com.google.gson.JsonObject data = new com.google.gson.JsonObject();
+            data.addProperty("state", "connected");
+            data.addProperty("owner", name);
+            com.mythos.mythosScriptMod.path.trigger.LegacySequenceTriggerManager.triggerEvent(
+                    com.mythos.mythosScriptMod.path.trigger.LegacySequenceTriggerManager
+                            .TRIGGER_SERVER_CONNECT, data);
+        } catch (Throwable t) {
+            com.mythos.mythosScriptMod.mythosScriptMod.LOGGER
+                    .warn("nexus server_connect trigger failed: {}", t.toString());
         }
     }
 

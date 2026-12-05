@@ -67,6 +67,11 @@ public class PacketCaptureHandler extends ChannelDuplexHandler {
         this.owner = owner == null ? "" : owner;
     }
 
+    /** 管道里已挂的那个 handler 属于哪个会话，用来发现挂错号的情况。 */
+    public String owner() {
+        return owner;
+    }
+
     private static final int MAX_PACKET_PROCESS_QUEUE = 512;
     private static final long MAX_PACKET_PROCESS_RETAINED_BYTES = 16L * 1024 * 1024;
     private static final int MAX_BUSINESS_TASKS = 1024;
@@ -75,7 +80,7 @@ public class PacketCaptureHandler extends ChannelDuplexHandler {
     private static final long MAX_CAPTURED_RAW_BYTES_PER_DIRECTION = 24L * 1024 * 1024;
     private static final int MAX_SINGLE_CAPTURE_BYTES = 2 * 1024 * 1024;
     private static final int MAX_RECENT_ENTRY_CHARS = 64 * 1024;
-    private static final int MAX_RECENT_TEXT_CHARS = 1024 * 1024;
+    private static final int MAX_RECENT_TEXT_CHARS = 4 * 1024 * 1024;
     private static final int MAX_CAPTURED_DERIVED_CHARS = 256 * 1024;
     private static final AtomicLong droppedPacketProcessTaskCount = new AtomicLong();
     private static final AtomicLong packetProcessRetainedBytes = new AtomicLong();
@@ -156,11 +161,27 @@ public class PacketCaptureHandler extends ChannelDuplexHandler {
     private static final List<String> recentOwlViewIncomingHex = Collections.synchronizedList(new ArrayList<>());
     // 始终缓存最近接收的 OwlView 解码文本（用于业务逻辑解析）
     private static final List<String> recentOwlViewDecoded = Collections.synchronizedList(new ArrayList<>());
-    // 始终缓存最近数据包文本（用于等待数据包文本动作）
-    private static final int MAX_RECENT_PACKET_TEXTS = 200;
-    private static final List<String> recentPacketTexts = Collections.synchronizedList(new ArrayList<>());
-    private static volatile long recentPacketTextVersion = 0L;
-    private static volatile String latestBossbarText = "";
+    // 每个会话一份「最近数据包文本」（用于等待数据包文本动作）。
+    // 多开挂机时数据包量很大，200 条会在几十秒内把关键提示（标题/actionbar）挤出去，
+    // 所以放宽到 2000 条；同时必须按 owner 分开存，否则小号收到的提示会串进大号的等待动作。
+    private static final int MAX_RECENT_PACKET_TEXTS = 2000;
+    private static final java.util.Map<String, List<String>> recentPacketTextsByOwner = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Map<String, java.util.concurrent.atomic.AtomicLong> recentPacketTextVersionByOwner = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Map<String, String> latestBossbarTextByOwner = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static String ownerKey(String value) {
+        return value == null ? "" : value;
+    }
+
+    private static List<String> recentPacketTextsOf(String owner) {
+        return recentPacketTextsByOwner.computeIfAbsent(ownerKey(owner),
+                key -> Collections.synchronizedList(new ArrayList<>()));
+    }
+
+    private static java.util.concurrent.atomic.AtomicLong recentPacketTextVersionOf(String owner) {
+        return recentPacketTextVersionByOwner.computeIfAbsent(ownerKey(owner),
+                key -> new java.util.concurrent.atomic.AtomicLong(0L));
+    }
 
     private static class PendingPacketSnapshot {
         final long timestamp;
@@ -478,11 +499,23 @@ public class PacketCaptureHandler extends ChannelDuplexHandler {
             }
             final io.netty.channel.Channel target = channel;
             final String targetOwner = owner;
-            if (target.pipeline().get("keycommand_packet_handler") == null) {
+            // 登录那一刻会话可能还没绑定玩家，注入时拿到的是 ""。等 tick 能认出
+            // 归属之后要把这个挂错号的 handler 换掉，否则它一直往 "" 那份缓存里写。
+            io.netty.channel.ChannelHandler existing = target.pipeline().get("keycommand_packet_handler");
+            boolean wrongOwner = existing instanceof PacketCaptureHandler
+                    && !ownerKey(((PacketCaptureHandler) existing).owner()).equals(ownerKey(targetOwner));
+            if (existing == null || wrongOwner) {
                 target.eventLoop().execute(() -> {
-                    if (target.pipeline().get("keycommand_packet_handler") == null && target.pipeline().get("packet_handler") != null)
+                    io.netty.channel.ChannelHandler current = target.pipeline().get("keycommand_packet_handler");
+                    boolean stale = current instanceof PacketCaptureHandler
+                            && !ownerKey(((PacketCaptureHandler) current).owner()).equals(ownerKey(targetOwner));
+                    if ((current == null || stale) && target.pipeline().get("packet_handler") != null) {
+                        if (current != null) {
+                            target.pipeline().remove("keycommand_packet_handler");
+                        }
                         target.pipeline().addBefore("packet_handler", "keycommand_packet_handler",
                                 new PacketCaptureHandler(targetOwner));
+                    }
                 });
             }
         } catch (Exception error) {
@@ -596,25 +629,50 @@ public class PacketCaptureHandler extends ChannelDuplexHandler {
 
 
     public static List<String> getRecentPacketTextsSnapshot() {
-        synchronized (recentPacketTexts) {
-            return new ArrayList<>(recentPacketTexts);
+        return getRecentPacketTextsSnapshot(null);
+    }
+
+    public static List<String> getRecentPacketTextsSnapshot(String owner) {
+        // owner 为 null 时按当前 tick 归属取，保证多开时各号读自己那份。
+        String key = owner == null ? tickOwnerKey() : ownerKey(owner);
+        List<String> texts = recentPacketTextsOf(key);
+        synchronized (texts) {
+            return new ArrayList<>(texts);
         }
     }
 
     public static long getRecentPacketTextVersion() {
-        return recentPacketTextVersion;
+        return getRecentPacketTextVersion(null);
+    }
+
+    public static long getRecentPacketTextVersion(String owner) {
+        String key = owner == null ? tickOwnerKey() : ownerKey(owner);
+        return recentPacketTextVersionOf(key).get();
     }
 
     public static String getLatestBossbarText() {
-        return latestBossbarText == null ? "" : latestBossbarText;
+        return getLatestBossbarText(null);
+    }
+
+    public static String getLatestBossbarText(String owner) {
+        String key = owner == null ? tickOwnerKey() : ownerKey(owner);
+        String text = latestBossbarTextByOwner.get(key);
+        return text == null ? "" : text;
     }
 
     public static void clearRecentPacketTexts() {
-        synchronized (recentPacketTexts) {
-            recentPacketTexts.clear();
-            recentPacketTextVersion = 0L;
+        clearRecentPacketTexts(null);
+    }
+
+    public static void clearRecentPacketTexts(String owner) {
+        // 只清指定会话那一份，别把别的号的缓存一起抹掉。
+        String key = owner == null ? tickOwnerKey() : ownerKey(owner);
+        List<String> texts = recentPacketTextsOf(key);
+        synchronized (texts) {
+            texts.clear();
         }
-        latestBossbarText = "";
+        recentPacketTextVersionOf(key).set(0L);
+        latestBossbarTextByOwner.put(key, "");
     }
 
     private static void storeIncomingOwlViewHex(byte[] rawData) {
@@ -651,6 +709,11 @@ public class PacketCaptureHandler extends ChannelDuplexHandler {
     private boolean isRecentPacketTextFeedNeeded() {
         PathSequenceEventListener runner = PathSequenceEventListener.foregroundRunner();
         if (runner != null && runner.isTracking()) {
+            return true;
+        }
+        // 后台序列也是独立的 runner，不在 foregroundRunner 里；不放行的话
+        // 后台序列里的「等待数据包文本」「条件分支-数据包文本」永远拿不到文本。
+        if (PathSequenceEventListener.hasUnpausedBackgroundSequence()) {
             return true;
         }
         // 杀戮光环的执行序列是独立跑的一份，不经过路径序列前台 runner，
@@ -858,7 +921,7 @@ public class PacketCaptureHandler extends ChannelDuplexHandler {
                         decoded = null;
                     }
                     if (recentPacketTextFeedNeeded || packetTriggerListeners) {
-                        storeRecentPacketText(channel, packetClassName, decoded, rawData);
+                        storeRecentPacketText(owner, channel, packetClassName, decoded, rawData);
                     }
 
                     if (packetTriggerListeners) {
@@ -909,11 +972,17 @@ public class PacketCaptureHandler extends ChannelDuplexHandler {
                             .hasRulesForTrigger(LegacySequenceTriggerManager.TRIGGER_BOSSBAR);
                     boolean hasItemPickupListener = LegacySequenceTriggerManager
                             .hasRulesForTrigger(LegacySequenceTriggerManager.TRIGGER_ITEM_PICKUP);
-                    if (inboundPacket instanceof SPacketTitle && (hasTitleListener || hasActionbarListener)) {
+                    // 标题/快捷栏提示也要喂给「最近数据包文本」缓存，否则等待数据包文本、
+                    // 条件分支-数据包文本永远匹配不到这类服务器提示（它们不走通用解码分支）。
+                    boolean recentTextNeeded = isRecentPacketTextFeedNeeded();
+                    if (inboundPacket instanceof SPacketTitle && (hasTitleListener || hasActionbarListener || recentTextNeeded)) {
                         SPacketTitle titlePacket = (SPacketTitle) inboundPacket;
                         if (titlePacket.getMessage() != null) {
                             String text = titlePacket.getMessage().getUnformattedText();
                             if (text != null && !text.trim().isEmpty()) {
+                                if (recentTextNeeded) {
+                                    storeRecentPacketText(owner, "N/A", "SPacketTitle", text, null);
+                                }
                                 JsonObject triggerData = new JsonObject();
                                 triggerData.addProperty("text", text);
                                 triggerData.addProperty("type", String.valueOf(titlePacket.getType()));
@@ -932,7 +1001,10 @@ public class PacketCaptureHandler extends ChannelDuplexHandler {
                         if (bossPacket.getName() != null) {
                             String text = bossPacket.getName().getUnformattedText();
                             if (text != null && !text.trim().isEmpty()) {
-                                latestBossbarText = text;
+                                latestBossbarTextByOwner.put(owner == null ? tickOwnerKey() : ownerKey(owner), text);
+                                if (recentTextNeeded) {
+                                    storeRecentPacketText(owner, "N/A", "SPacketUpdateBossInfo", text, null);
+                                }
                                 if (hasBossbarListener) {
                                     JsonObject triggerData = new JsonObject();
                                     triggerData.addProperty("text", text);
@@ -993,7 +1065,8 @@ public class PacketCaptureHandler extends ChannelDuplexHandler {
 
                             if (recentPacketTextFeedNeeded && rawData != null) {
                                 // 仅在路径序列确实需要等待“数据包文本”时才维护这份最近文本缓存。
-                                storeRecentPacketText("N/A", inboundPacket.getClass().getSimpleName(), null, rawData);
+                                storeRecentPacketText(owner, "N/A", inboundPacket.getClass().getSimpleName(), null,
+                                        rawData);
                             }
 
                             if (packetTriggerListeners) {
@@ -1082,7 +1155,7 @@ public class PacketCaptureHandler extends ChannelDuplexHandler {
                     outboundDecoded = OwlViewPacketDecoder.decode(channel, outboundData);
                 }
                 if (recentPacketTextFeedNeeded || packetTriggerListeners) {
-                    storeRecentPacketText(channel, packetClassName, outboundDecoded, outboundData);
+                    storeRecentPacketText(owner, channel, packetClassName, outboundDecoded, outboundData);
                 }
                 if (packetTriggerListeners) {
                     JsonObject triggerData = new JsonObject();
@@ -1555,6 +1628,11 @@ public class PacketCaptureHandler extends ChannelDuplexHandler {
 
     private static void storeRecentPacketText(String channel, String packetClassName, String decodedText,
             byte[] rawData) {
+        storeRecentPacketText(null, channel, packetClassName, decodedText, rawData);
+    }
+
+    private static void storeRecentPacketText(String owner, String channel, String packetClassName, String decodedText,
+            byte[] rawData) {
         StringBuilder sb = new StringBuilder();
         if (packetClassName != null && !packetClassName.trim().isEmpty()) {
             sb.append(packetClassName.trim());
@@ -1587,11 +1665,13 @@ public class PacketCaptureHandler extends ChannelDuplexHandler {
             return;
         }
 
-        synchronized (recentPacketTexts) {
-            recentPacketTexts.add(packetText);
-            trimRecentStrings(recentPacketTexts, MAX_RECENT_PACKET_TEXTS, MAX_RECENT_TEXT_CHARS);
-            recentPacketTextVersion++;
+        String key = owner == null ? tickOwnerKey() : ownerKey(owner);
+        List<String> texts = recentPacketTextsOf(key);
+        synchronized (texts) {
+            texts.add(packetText);
+            trimRecentStrings(texts, MAX_RECENT_PACKET_TEXTS, MAX_RECENT_TEXT_CHARS);
         }
+        recentPacketTextVersionOf(key).incrementAndGet();
     }
 
     private static String truncateRecentEntry(String value) {

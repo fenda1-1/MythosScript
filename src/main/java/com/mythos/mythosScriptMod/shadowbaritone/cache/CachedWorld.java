@@ -175,7 +175,16 @@ public final class CachedWorld implements ICachedWorld, Helper {
     }
 
     private void updateCachedChunk(CachedChunk chunk) {
+        if (chunk == null) {
+            return;
+        }
         CachedRegion region = getOrCreateRegion(chunk.x >> 5, chunk.z >> 5);
+        // getOrCreateRegion returns null once this world cache is closed (or the region
+        // coords fall outside world bounds). The packer thread can still be draining the
+        // queue at that moment, so bail out instead of NPE-ing on every queued chunk.
+        if (region == null) {
+            return;
+        }
         region.updateCachedChunk(chunk.x & 31, chunk.z & 31, chunk);
     }
 

@@ -1331,6 +1331,9 @@ public class KillAuraHandler implements AbstractGameEventListener {
                 if (rj.has("disableOnDisconnect")) {
                     rt().disableOnDisconnect = rj.get("disableOnDisconnect").getAsBoolean();
                 }
+                if (rj.has("visualizeHuntRadius")) {
+                    rt().visualizeHuntRadius = rj.get("visualizeHuntRadius").getAsBoolean();
+                }
             } else {
                 if (json.has("enabled")) {
                     rt().enabled = json.get("enabled").getAsBoolean();
@@ -1948,8 +1951,9 @@ public class KillAuraHandler implements AbstractGameEventListener {
         saveConfig();
 
         if (ctxPlayer() != null) {
-            ctxPlayer().sendMessage(
-                    new TextComponentString(I18n.format(rt().enabled ? "msg.kill_aura.enabled" : "msg.kill_aura.disabled")));
+            ctxPlayer().sendMessage(new TextComponentString(
+                    com.mythos.mythosScriptMod.utils.ModUtils.chatPrefixFor(ctxPlayer())
+                            + I18n.format(rt().enabled ? "msg.kill_aura.enabled" : "msg.kill_aura.disabled")));
         }
     }
 

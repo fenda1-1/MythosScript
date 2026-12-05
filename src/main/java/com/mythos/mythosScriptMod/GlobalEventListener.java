@@ -77,8 +77,13 @@ public class GlobalEventListener {
     private String lastLegacyGuiTitle = "";
     private static final double ENTITY_NEARBY_TRIGGER_RADIUS = 8.0D;
 
-    public static int timedMessageTickCounter = 0;
-    private static int timedMessageIndex = 0;
+    // 定时消息的计时与轮转进度按会话（owner）各存一份。以前是全局共用的静态字段，
+    // 多开时没开定时消息的号每 tick 都会把计数器清零，开着的那号永远等不到间隔，
+    // 表现就是「根本不发」。
+    public static final java.util.concurrent.ConcurrentHashMap<String, Integer> TIMED_MESSAGE_TICK_COUNTERS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, Integer> TIMED_MESSAGE_INDEXES =
+            new java.util.concurrent.ConcurrentHashMap<>();
     private static final Random random = new Random();
 
     private GlobalEventListener() {
@@ -417,9 +422,11 @@ public class GlobalEventListener {
 
             runGuarded("timed_message", "执行定时发送消息时出错", () -> {
                 ChatOptimizationConfig config = ChatOptimizationConfig.instance();
+                String owner = com.mythos.mythosScriptMod.system.ProfileManager.currentConfigOwner();
                 if (config.enableTimedMessage && config.timedMessages != null && !config.timedMessages.isEmpty()) {
-                    timedMessageTickCounter++;
-                    if (timedMessageTickCounter >= config.timedMessageIntervalSeconds * 20) {
+                    int counter = TIMED_MESSAGE_TICK_COUNTERS.getOrDefault(owner, 0) + 1;
+                    int intervalTicks = Math.max(20, config.timedMessageIntervalSeconds * 20);
+                    if (counter >= intervalTicks) {
                         String messageToSend = null;
                         List<String> validMessages = new ArrayList<>();
                         for (String msg : config.timedMessages) {
@@ -430,24 +437,35 @@ public class GlobalEventListener {
 
                         if (!validMessages.isEmpty()) {
                             if (config.timedMessageMode == ChatOptimizationConfig.TimedMessageMode.SEQUENTIAL) {
-                                if (timedMessageIndex >= validMessages.size()) {
-                                    timedMessageIndex = 0;
+                                int index = TIMED_MESSAGE_INDEXES.getOrDefault(owner, 0);
+                                if (index >= validMessages.size()) {
+                                    index = 0;
                                 }
-                                messageToSend = validMessages.get(timedMessageIndex);
-                                timedMessageIndex++;
+                                messageToSend = validMessages.get(index);
+                                TIMED_MESSAGE_INDEXES.put(owner, index + 1);
                             } else { // RANDOM
                                 messageToSend = validMessages.get(random.nextInt(validMessages.size()));
                             }
                         }
 
                         if (messageToSend != null) {
-                            mc.player.sendChatMessage(messageToSend);
+                            // 按会话取发送者：后台 bot 线程上 mc.player 指向挂载的那个号，
+                            // 直接用它会把消息发到前台玩家身上。
+                            net.minecraft.client.entity.EntityPlayerSP sender =
+                                    com.mythos.mythosScriptMod.mcp.NexusSessions.boundPlayer();
+                            if (sender == null) {
+                                sender = mc.player;
+                            }
+                            if (sender != null && sender.connection != null && !sender.isSpectator()) {
+                                sender.sendChatMessage(messageToSend);
+                            }
                         }
 
-                        timedMessageTickCounter = 0;
+                        counter = 0;
                     }
+                    TIMED_MESSAGE_TICK_COUNTERS.put(owner, counter);
                 } else {
-                    timedMessageTickCounter = 0;
+                    TIMED_MESSAGE_TICK_COUNTERS.put(owner, 0);
                 }
             });
         }

@@ -187,8 +187,12 @@ public final class ModernActionEditorSchema {
             text(result, "gui.modern.path.schema.u107", "indexVar", "gui.modern.path.schema.u121", "", "point_index");
         } else if ("label".equals(t)) {
             text(result, "gui.modern.path.schema.u125", "labelName", "gui.modern.path.schema.u126", "", "label_1");
+            choice(result, "gui.modern.path.schema.u125", "labelScope", "gui.modern.path.schema.u319",
+                    "gui.modern.path.schema.u320", "CURRENT_STEP", "GLOBAL");
         } else if ("goto_label".equals(t)) {
             text(result, "gui.modern.path.schema.u125", "targetLabel", "gui.modern.path.schema.u127", "", "label_1");
+            choice(result, "gui.modern.path.schema.u125", "labelScope", "gui.modern.path.schema.u319",
+                    "gui.modern.path.schema.u320", "CURRENT_STEP", "GLOBAL");
         } else if ("goto_action".equals(t)) {
             text(result, "gui.modern.path.schema.u125", "targetActionIndex", "gui.modern.path.schema.u128", "", "0");
         } else if ("skip_actions".equals(t) || "skip_steps".equals(t)) {
@@ -230,9 +234,22 @@ public final class ModernActionEditorSchema {
                         "gui.modern.path.schema.kill_aura_preset_hint", "");
             }
             if ("toggle_auto_escape".equals(t)) {
-                text(result, "gui.modern.path.schema.u152", "ruleName",
+                List<String> ruleChoices = new ArrayList<>();
+                ruleChoices.add("");
+                for (com.mythos.mythosScriptMod.system.AutoEscapeRule escapeRule
+                        : com.mythos.mythosScriptMod.handlers.AutoEscapeHandler.getRulesSnapshot()) {
+                    if (escapeRule == null || escapeRule.name == null) {
+                        continue;
+                    }
+                    String ruleLabel = escapeRule.name.trim();
+                    if (!ruleLabel.isEmpty() && !ruleChoices.contains(ruleLabel)) {
+                        ruleChoices.add(ruleLabel);
+                    }
+                }
+                choice(result, "gui.modern.path.schema.u152", "ruleName",
                         "gui.modern.path.schema.auto_escape_rule",
-                        "gui.modern.path.schema.auto_escape_rule_hint", "");
+                        "gui.modern.path.schema.auto_escape_rule_hint",
+                        ruleChoices.toArray(new String[0]));
             }
             toggle(result, "gui.modern.path.schema.u152", "enabled", "gui.modern.path.schema.u137", "", "true");
         } else if ("takeallitems".equals(t) || "take_all_items_safe".equals(t)) {
@@ -345,6 +362,11 @@ public final class ModernActionEditorSchema {
                     || field.kind == Kind.ITEM_FILTER_LIST || field.kind == Kind.MOVE_CANVAS
                     || field.kind == Kind.INFO || field.key == null || result.has(field.key)) continue;
             String value = field.defaultValue == null ? "" : field.defaultValue;
+            if (value.trim().isEmpty()) {
+                // Gson parses blank input as JsonNull, not an empty string.
+                result.addProperty(field.key, value);
+                continue;
+            }
             try {
                 result.add(field.key, new JsonParser().parse(value));
             } catch (Exception ignored) {

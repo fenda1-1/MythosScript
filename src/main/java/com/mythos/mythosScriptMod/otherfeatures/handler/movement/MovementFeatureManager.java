@@ -192,6 +192,9 @@ public class MovementFeatureManager {
         register(new FeatureState("anti_arrow_knockback", "反击飞",
                 "抵消箭矢、受击和爆炸的水平与垂直速度；1 为完全抵消，0 为不抵消。",
                 "抵消强度", 1.0F, 0.0F, 1.0F, true));
+        register(new FeatureState("force_sneak", "寻路强制潜行",
+                "序列开始那一刻潜着就一直潜着，序列里的模拟按键照常能按下和抬起；序列结束后还原成开始时的状态。",
+                null, 0.0F, 0.0F, 0.0F, true));
 
         loadConfig();
     }
@@ -278,6 +281,13 @@ public class MovementFeatureManager {
 
         private void resetToDefaultInternal() {
             setEnabledInternal(false);
+            cfg().FEATURE_VALUES.put(id, defaultValue);
+            cfg().FEATURE_STATUS_HUD.put(id, true);
+        }
+
+        /** 只重置数值类配置，保留按 owner 分开的开关表。载入某个会话的配置前用它，
+         *  否则会把当前 tick 所属会话的开关冲掉（等于替别的号把他自己关了）。 */
+        private void resetConfigValuesInternal() {
             cfg().FEATURE_VALUES.put(id, defaultValue);
             cfg().FEATURE_STATUS_HUD.put(id, true);
         }
@@ -532,7 +542,11 @@ public class MovementFeatureManager {
     public static void loadConfig() {
         resetWallClimbSettings();
         for (FeatureState state : FEATURES.values()) {
-            state.resetToDefaultInternal();
+            // 只重置数值与 HUD，不要碰 enabledByOwner：那张表是按 owner 分开的，
+            // 而且在下面从 runtime 文件里逐 owner 读回来。用 resetToDefaultInternal
+            // 会把「当前 tick 所属会话」的开关写成 false —— 载入别的号的配置时
+            // 就会把正在看的那个号的开关清掉（小号开防击退、大号被关掉就是这么来的）。
+            state.resetConfigValuesInternal();
         }
         cfg().LIQUID_WALK_SETTINGS.resetToDefaultInternal();
         cfg().masterStatusHudEnabled = true;
