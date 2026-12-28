@@ -17,6 +17,7 @@ import net.minecraft.init.Blocks;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.MathHelper;
 import net.minecraftforge.client.event.EntityViewRenderEvent;
+import net.minecraftforge.client.event.RenderBlockOverlayEvent;
 import net.minecraftforge.client.event.RenderGameOverlayEvent;
 import net.minecraftforge.client.event.RenderWorldLastEvent;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
@@ -238,10 +239,27 @@ public class RenderFeatureManager {
                 "为当前准星指向的方块显示更清晰、更精确的边框和可选填充。左键快速开关，右键打开渲染设置。"));
         register(new FeatureState("entity_info", "实体信息",
                 "准星指向实体时显示名称、血量、距离、坐标和手持物等详细信息面板。左键快速开关，右键打开渲染设置。"));
+        register(new FeatureState("hide_fire_overlay", "隐藏第一人称火焰",
+                "只隐藏自己着火时遮挡视野的火焰，不影响燃烧状态或伤害。"));
+        register(new FeatureState("hide_visual_effects", "屏蔽视觉特效",
+                "隐藏原版粒子、闪电及闪光、火焰叠层、受伤抖动和红闪。不影响燃烧或伤害。"));
         loadConfig();
     }
 
     private RenderFeatureManager() {
+    }
+
+    /** Render-only hooks use the session on the shared display, not a background ticker. */
+    public static boolean shouldHideVisualEffects() {
+        return viewEnabled("hide_visual_effects");
+    }
+
+    @SubscribeEvent
+    public void onRenderBlockOverlay(RenderBlockOverlayEvent event) {
+        if (event.getOverlayType() == RenderBlockOverlayEvent.OverlayType.FIRE
+                && (isEnabled("hide_fire_overlay") || shouldHideVisualEffects())) {
+            event.setCanceled(true);
+        }
     }
 
     public static final class FeatureState {

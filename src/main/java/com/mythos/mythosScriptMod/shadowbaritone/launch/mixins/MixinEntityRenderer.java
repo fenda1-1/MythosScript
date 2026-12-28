@@ -73,8 +73,15 @@ public class MixinEntityRenderer {
 
     @Inject(method = "hurtCameraEffect", at = @At("HEAD"), cancellable = true)
     private void hurtCameraEffect(float partialTicks, CallbackInfo ci) {
-        if (FreecamFeatureHandler.isActive() || RenderFeatureManager.shouldSuppressHurtCamera()) {
+        if (FreecamFeatureHandler.isActive() || RenderFeatureManager.shouldSuppressHurtCamera()
+                || RenderFeatureManager.shouldHideVisualEffects()) {
             ci.cancel();
         }
+    }
+
+    @Redirect(method = "updateLightmap", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/World;getLastLightningBolt()I"), require = 0)
+    private int mythos$maskLightningLightmap(net.minecraft.world.World world) {
+        return RenderFeatureManager.shouldHideVisualEffects() ? 0 : world.getLastLightningBolt();
     }
 }

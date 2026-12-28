@@ -22,4 +22,14 @@ public class MixinWorld {
         entities.removeIf(MovementFeatureManager::hasNoCollision);
         return entities;
     }
+
+    // Forge's sky-color method has the same name at runtime; only the field is remapped.
+    @Redirect(method = "getSkyColorBody", remap = false, at = @At(value = "FIELD", remap = true,
+            target = "Lnet/minecraft/world/World;lastLightningBolt:I"), require = 0)
+    private int mythos$maskLightningSkyFlash(World world) {
+        if (world.isRemote && com.mythos.mythosScriptMod.otherfeatures.handler.render.RenderFeatureManager.shouldHideVisualEffects()) {
+            return 0;
+        }
+        return world.getLastLightningBolt();
+    }
 }
